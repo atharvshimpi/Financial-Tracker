@@ -1,3 +1,4 @@
+import { useCallback } from "react";
 import * as LocalAuthentication from "expo-local-authentication";
 import { useAppStore } from "@/stores/lock-store";
 
@@ -20,9 +21,9 @@ export async function getDeviceSecurityStatus(): Promise<BiometricStatus> {
 }
 
 export function useBiometricLock() {
-  const { unlock } = useAppStore();
+  const unlock = useAppStore((s) => s.unlock);
 
-  async function authenticate(): Promise<boolean> {
+  const authenticate = useCallback(async (): Promise<boolean> => {
     const status = await getDeviceSecurityStatus();
 
     if (status === "none") {
@@ -44,7 +45,7 @@ export function useBiometricLock() {
     }
 
     return false;
-  }
+  }, [unlock]);
 
   return { authenticate };
 }

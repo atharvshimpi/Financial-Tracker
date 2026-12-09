@@ -2,11 +2,6 @@
 
 A private, on-device personal finance tracker built with Expo / React Native. Log income and expenses, visualize spending trends, track recurring bills, and keep it all local — no account, no server, no data leaving your phone.
 
-<p align="center">
-  <img src="./screenshot.png" width="45%" alt="Dashboard screenshot" />
-  <img src="./screenshot1.png" width="45%" alt="Transactions screenshot" />
-</p>
-
 ## Features
 
 - **Dashboard** — income/expense summary cards and bar, line, and pie charts, filterable by Today / Week / Month / Year / All Time, or a custom **pay cycle** (e.g. salary-day to salary-day) that you define.

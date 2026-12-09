@@ -80,10 +80,6 @@ function drawArrowhead(img, fx, fy, tx, ty, wingLen, thickness, r, g, b, a = 255
   // Rotate forward unit vector by ±angle
   const w1x = ux * cos - uy * sin;
   const w1y = ux * sin + uy * cos;
-  const w2x = ux * cos + uy * (-sin);
-  const w2y = ux * (-sin) + uy * cos; // same as ux*sin + uy*cos but mirrored
-
-  // Actually compute both wings correctly
   const wing1x = Math.round(tx + w1x * wingLen);
   const wing1y = Math.round(ty + w1y * wingLen);
 

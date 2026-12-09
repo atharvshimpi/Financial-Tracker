@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { memo, useState, useCallback, useEffect, useRef } from "react";
 import {
   View, Text, FlatList, TouchableOpacity,
   Modal, TextInput, Alert, TouchableWithoutFeedback, Keyboard,
@@ -7,9 +7,9 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { useFocusEffect } from "expo-router";
 import { useColorScheme } from "nativewind";
 import ReanimatedSwipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
-import Animated, { useAnimatedStyle, interpolate, type SharedValue } from "react-native-reanimated";
 import { Ionicons } from "@expo/vector-icons";
 import { getTags, insertTag, deleteTag, updateTag } from "@/db/queries";
+import { SwipeAction } from "@/components/SwipeAction";
 import type { Tag } from "@/db/schema";
 
 const COLORS = [
@@ -17,22 +17,7 @@ const COLORS = [
   "#3b82f6","#8b5cf6","#ec4899","#6b7280",
 ];
 
-function DeleteAction({ drag, onPress }: { drag: SharedValue<number>; onPress: () => void }) {
-  const style = useAnimatedStyle(() => ({
-    transform: [{ scale: interpolate(drag.value, [-80, -40], [1, 0.7], "clamp") }],
-    opacity: interpolate(drag.value, [-72, -40], [1, 0], "clamp"),
-  }));
-  return (
-    <TouchableOpacity onPress={onPress} activeOpacity={0.85} className="bg-red-500 w-20 rounded-2xl items-center justify-center ml-2">
-      <Animated.View style={style} className="items-center gap-1">
-        <Ionicons name="trash-outline" size={22} color="#ffffff" />
-        <Text className="text-white text-xs font-bold">Delete</Text>
-      </Animated.View>
-    </TouchableOpacity>
-  );
-}
-
-function TagRow({
+const TagRow = memo(function TagRow({
   tag, onDelete, onEdit,
 }: {
   tag: Tag;
@@ -55,7 +40,7 @@ function TagRow({
       friction={2}
       rightThreshold={40}
       renderRightActions={(_, drag) => (
-        <DeleteAction drag={drag} onPress={confirmDelete} />
+        <SwipeAction drag={drag} onPress={confirmDelete} />
       )}
     >
       <TouchableOpacity
@@ -69,7 +54,7 @@ function TagRow({
       </TouchableOpacity>
     </ReanimatedSwipeable>
   );
-}
+});
 
 export default function TagsScreen() {
   const insets = useSafeAreaInsets();
@@ -102,12 +87,12 @@ export default function TagsScreen() {
     setModalVisible(true);
   }
 
-  function openEdit(tag: Tag) {
+  const openEdit = useCallback((tag: Tag) => {
     setEditingTag(tag);
     setNewName(tag.name);
     setNewColor(tag.color);
     setModalVisible(true);
-  }
+  }, []);
 
   function closeModal() {
     setModalVisible(false);
@@ -143,7 +128,7 @@ export default function TagsScreen() {
     }
   }
 
-  async function handleDelete(tag: Tag) {
+  const handleDelete = useCallback(async (tag: Tag) => {
     try {
       await deleteTag(tag.id);
       setTags((prev) => prev.filter((t) => t.id !== tag.id));
@@ -151,7 +136,11 @@ export default function TagsScreen() {
       Alert.alert("Error", "Could not delete tag. Please try again.");
       console.error(e);
     }
-  }
+  }, []);
+
+  const renderItem = useCallback(({ item }: { item: Tag }) => (
+    <TagRow tag={item} onDelete={handleDelete} onEdit={openEdit} />
+  ), [handleDelete, openEdit]);
 
   return (
     <SafeAreaView className="flex-1 bg-gray-50 dark:bg-gray-950" edges={["bottom"]}>
@@ -160,9 +149,7 @@ export default function TagsScreen() {
         keyExtractor={(item) => item.id.toString()}
         contentContainerClassName="p-4 gap-2"
         showsVerticalScrollIndicator={false}
-        renderItem={({ item }) => (
-          <TagRow tag={item} onDelete={handleDelete} onEdit={openEdit} />
-        )}
+        renderItem={renderItem}
         ListEmptyComponent={
           <View className="items-center py-16 gap-3">
             <View className="w-20 h-20 rounded-full bg-brand-50 dark:bg-brand-900/20 items-center justify-center">

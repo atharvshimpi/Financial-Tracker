@@ -58,19 +58,3 @@ export type TransactionFormValues = {
   recurringFrequency?: "daily" | "weekly" | "monthly" | "yearly";
   recurringNextDue?: string;
 };
-
-export const categorySchema = z.object({
-  name: z.string().trim().min(1, "Category name is required").max(30),
-  type: z.enum(["income", "expense"]),
-  color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Invalid color"),
-  icon: z.string().optional(),
-});
-
-export const tagSchema = z.object({
-  name: z
-    .string()
-    .min(1, "Tag name is required")
-    .max(20)
-    .regex(/^\S.*\S$|^\S$/, "Tag name cannot start or end with a space"),
-  color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Invalid color"),
-});

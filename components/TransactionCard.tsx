@@ -1,5 +1,5 @@
-import { useRef } from "react";
-import { View, Text, Alert, TouchableOpacity as RNTouchableOpacity } from "react-native";
+import { memo, useRef } from "react";
+import { View, Text, Alert } from "react-native";
 import { TouchableOpacity } from "react-native-gesture-handler";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
@@ -7,13 +7,9 @@ import { useEditStore } from "@/stores/edit-store";
 import ReanimatedSwipeable, {
   type SwipeableMethods,
 } from "react-native-gesture-handler/ReanimatedSwipeable";
-import Animated, {
-  useAnimatedStyle,
-  interpolate,
-  type SharedValue,
-} from "react-native-reanimated";
 import type { TransactionWithMeta } from "@/db/queries";
 import { CategoryIcon } from "@/components/CategoryIcon";
+import { SwipeAction } from "@/components/SwipeAction";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -37,34 +33,6 @@ function formatDate(date: Date): string {
   return d.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 }
 
-// ─── Delete action revealed on swipe ─────────────────────────────────────────
-
-function DeleteAction({
-  drag,
-  onPress,
-}: {
-  drag: SharedValue<number>;
-  onPress: () => void;
-}) {
-  const style = useAnimatedStyle(() => ({
-    transform: [{ scale: interpolate(drag.value, [-80, -40], [1, 0.7], "clamp") }],
-    opacity: interpolate(drag.value, [-72, -40], [1, 0], "clamp"),
-  }));
-
-  return (
-    <RNTouchableOpacity
-      onPress={onPress}
-      activeOpacity={0.85}
-      className="bg-red-500 w-20 rounded-2xl items-center justify-center ml-2"
-    >
-      <Animated.View style={style} className="items-center gap-1">
-        <Ionicons name="trash-outline" size={22} color="#ffffff" />
-        <Text className="text-white text-xs font-bold">Delete</Text>
-      </Animated.View>
-    </RNTouchableOpacity>
-  );
-}
-
 // ─── Card ─────────────────────────────────────────────────────────────────────
 
 type Props = {
@@ -72,7 +40,7 @@ type Props = {
   onDelete: (id: number) => void;
 };
 
-export function TransactionCard({ item, onDelete }: Props) {
+export const TransactionCard = memo(function TransactionCard({ item, onDelete }: Props) {
   const swipeRef = useRef<SwipeableMethods>(null);
   const setPending = useEditStore((s) => s.setPending);
 
@@ -96,7 +64,7 @@ export function TransactionCard({ item, onDelete }: Props) {
       friction={2}
       rightThreshold={40}
       renderRightActions={(_, drag) => (
-        <DeleteAction drag={drag} onPress={confirmDelete} />
+        <SwipeAction drag={drag} onPress={confirmDelete} />
       )}
     >
       <TouchableOpacity
@@ -157,4 +125,4 @@ export function TransactionCard({ item, onDelete }: Props) {
       </TouchableOpacity>
     </ReanimatedSwipeable>
   );
-}
+});

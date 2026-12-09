@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo, useEffect } from "react";
+import React, { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import {
   View, Text, TouchableOpacity, ScrollView, Pressable,
   ActivityIndicator, useWindowDimensions, Modal,
@@ -44,10 +44,27 @@ const BAR_CONFIG: Record<Period, { spacing: number }> = {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function granularityFor(period: Period): "hour" | "day" | "month" {
+const MAX_DAILY_CYCLE_DAYS = 90;
+
+function isLongCycle(cycleStart?: string | null, cycleEnd?: string | null): boolean {
+  if (!cycleStart) return false;
+  const start = parseLocalDateStr(cycleStart);
+  const now = new Date();
+  const end = cycleEnd ? parseLocalDateStr(cycleEnd) : now;
+  const effectiveEnd = end > now ? now : end;
+  const days = Math.floor((effectiveEnd.getTime() - start.getTime()) / 86_400_000) + 1;
+  return days > MAX_DAILY_CYCLE_DAYS;
+}
+
+function granularityFor(
+  period: Period,
+  cycleStart?: string | null,
+  cycleEnd?: string | null
+): "hour" | "day" | "month" {
   if (period === "today") return "hour";
   if (period === "year" || period === "all") return "month";
-  return "day"; // week, month, cycle
+  if (period === "cycle" && isLongCycle(cycleStart, cycleEnd)) return "month";
+  return "day"; // week, month, short cycle
 }
 
 function fmt(n: number): string {
@@ -71,13 +88,29 @@ function fmtFull(n: number): string {
 
 type Bucket = { key: string; label: string };
 
-function getBuckets(period: Period, start?: Date, cycleEnd?: Date): Bucket[] {
+function getBuckets(period: Period, start?: Date, cycleEnd?: Date, cycleMonthly = false): Bucket[] {
   const now = new Date();
 
   if (period === "cycle") {
     if (!start) return [];
     const end = cycleEnd ?? now;
     const buckets: Bucket[] = [];
+
+    if (cycleMonthly) {
+      const d = new Date(start.getFullYear(), start.getMonth(), 1);
+      const endMonth = new Date(end.getFullYear(), end.getMonth(), 1);
+      let idx = 0;
+      while (d <= endMonth) {
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, "0");
+        const label = idx % 2 === 0 ? `${MONTH_NAMES[d.getMonth()]}'${String(y).slice(2)}` : "";
+        buckets.push({ key: `${y}-${m}`, label });
+        d.setMonth(d.getMonth() + 1);
+        idx++;
+      }
+      return buckets;
+    }
+
     const d = new Date(start);
     d.setHours(0, 0, 0, 0);
     let idx = 0;
@@ -154,9 +187,13 @@ function bucketDetailLabel(period: Period, key: string): string {
     const h12  = h === 0 ? 12 : h > 12 ? h - 12 : h;
     return `${h12} ${ampm}`;
   }
-  if (period === "week" || period === "month" || period === "cycle") {
+  if (period === "week" || period === "month" || (period === "cycle" && key.length === 10)) {
     const [, mm, dd] = key.split("-");
     return `${MONTH_NAMES[Number(mm) - 1]} ${Number(dd)}`;
+  }
+  if (period === "cycle" && key.length === 7) {
+    const [yr, mm] = key.split("-");
+    return `${MONTH_NAMES[Number(mm) - 1]} '${yr.slice(2)}`;
   }
   if (period === "year") {
     const [, mm] = key.split("-");
@@ -265,7 +302,9 @@ export default function DashboardScreen() {
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === "dark";
   const insets = useSafeAreaInsets();
-  const { cycleStart, cycleEnd } = useCycleStore();
+  const cycleStart = useCycleStore((s) => s.cycleStart);
+  const cycleEnd = useCycleStore((s) => s.cycleEnd);
+  const requestIdRef = useRef(0);
   const Y_AXIS_LABEL_WIDTH = 36; // gifted-charts y-axis column; excluded from `width` prop but adds to rendered view width
   const BAR_END_SPACING   = 8;  // space reserved after last bar so its x-axis label doesn't clip
 const CAT_BAR_WIDTH   = 44;
@@ -315,22 +354,27 @@ const CAT_BAR_SPACING = 12;
   }, [cycleStart]);
 
   const loadData = useCallback(async (p: Period) => {
+    const reqId = ++requestIdRef.current;
     setLoading(true);
     try {
       const { startDate: start, endDate: end } = getPeriodBounds(p, cycleStart, cycleEnd);
-      const gran = granularityFor(p);
+      const gran = granularityFor(p, cycleStart, cycleEnd);
       const [s, cats, grouped] = await Promise.all([
         getSummaryStats(start, end),
         getCategoryBreakdown(start, end),
         getGroupedTotals(gran, start, end),
       ]);
-      setStats(s);
-      setCategoryData(cats);
-      setGroupedData(grouped);
+      if (reqId === requestIdRef.current) {
+        setStats(s);
+        setCategoryData(cats);
+        setGroupedData(grouped);
+      }
     } catch (e) {
       console.error(e);
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [cycleStart, cycleEnd]);
 
@@ -350,17 +394,20 @@ const CAT_BAR_SPACING = 12;
     setPeriod(p);
   }
 
-  const { startDate: start } = getPeriodBounds(period, cycleStart, cycleEnd);
-  const cycleEffectiveEnd = useMemo(() => {
-    if (period !== "cycle") return undefined;
-    if (cycleEnd) {
-      const d = parseLocalDateStr(cycleEnd);
-      d.setHours(23, 59, 59, 999);
-      return d > new Date() ? new Date() : d;
+  const buckets = useMemo(() => {
+    const { startDate: start } = getPeriodBounds(period, cycleStart, cycleEnd);
+    let cycleEffectiveEnd: Date | undefined;
+    if (period === "cycle") {
+      if (cycleEnd) {
+        const d = parseLocalDateStr(cycleEnd);
+        d.setHours(23, 59, 59, 999);
+        cycleEffectiveEnd = d > new Date() ? new Date() : d;
+      } else {
+        cycleEffectiveEnd = new Date();
+      }
     }
-    return new Date();
-  }, [period, cycleEnd]);
-  const buckets = useMemo(() => getBuckets(period, start, cycleEffectiveEnd), [period, cycleStart, cycleEnd]);
+    return getBuckets(period, start, cycleEffectiveEnd, isLongCycle(cycleStart, cycleEnd));
+  }, [period, cycleStart, cycleEnd]);
   const barData    = useMemo(() => toBarData(period, buckets, groupedData),    [period, buckets, groupedData]);
   const barDataWithPress = useMemo(() =>
     barData.map((item, i) => ({
@@ -398,7 +445,18 @@ const CAT_BAR_SPACING = 12;
   const savingsRate  = stats && stats.periodIncome > 0
     ? Math.round((periodNet / stats.periodIncome) * 100)
     : null;
-  const totalExpense = filteredCategories.reduce((s, c) => s + c.total, 0);
+  const totalExpense = useMemo(
+    () => filteredCategories.reduce((s, c) => s + c.total, 0),
+    [filteredCategories]
+  );
+  const sortedBarLegend = useMemo(
+    () => [...filteredCategories].sort((a, b) => catSortOrder === "desc" ? b.total - a.total : a.total - b.total),
+    [filteredCategories, catSortOrder]
+  );
+  const sortedDonutLegend = useMemo(
+    () => filteredCategories.map((c, idx) => ({ ...c, idx })).sort((a, b) => b.total - a.total),
+    [filteredCategories]
+  );
   const hasBarData   = barData.some((d) => d.value > 0);
   const hasLineData  = lineData.some((d) => d.value > 0);
 
@@ -467,6 +525,44 @@ const CAT_BAR_SPACING = 12;
     chartWidth,
     catBarData.length * (CAT_BAR_WIDTH + CAT_BAR_SPACING) + CAT_BAR_SPACING + CAT_BAR_WIDTH
   );
+
+  const catBarMaxValue = useMemo(
+    () => (catBarData.length > 0 ? Math.ceil(Math.max(...catBarData.map((b) => b.value)) * 1.2) : undefined),
+    [catBarData]
+  );
+
+  const renderCenterLabel = useCallback(() => {
+    const sel = selectedCatIdx !== null ? filteredCategories[selectedCatIdx] : null;
+    if (sel) {
+      const pct = (sel.total / totalExpense * 100).toFixed(1);
+      return (
+        <TouchableOpacity
+          onPress={() => setShowFullTotal((v) => !v)}
+          style={{ alignItems: "center" }}
+          activeOpacity={0.7}
+        >
+          <Text style={{ color: sel.categoryColor, fontSize: Math.max(11, Math.round(donutInnerRadius * (showFullTotal ? 0.24 : 0.385))), fontWeight: "bold" }} numberOfLines={1} adjustsFontSizeToFit>
+            {showFullTotal ? fmtFull(sel.total) : `${pct}%`}
+          </Text>
+          <Text style={{ color: "#9ca3af", fontSize: Math.max(9, Math.round(donutInnerRadius * 0.192)), textAlign: "center", maxWidth: Math.round(donutInnerRadius * 1.4) }} numberOfLines={2}>
+            {sel.categoryName}
+          </Text>
+        </TouchableOpacity>
+      );
+    }
+    return (
+      <TouchableOpacity
+        onPress={() => setShowFullTotal((v) => !v)}
+        style={{ alignItems: "center" }}
+        activeOpacity={0.7}
+      >
+        <Text style={{ color: isDark ? "#ffffff" : "#1f2937", fontSize: Math.max(10, Math.round(donutInnerRadius * (showFullTotal ? 0.22 : 0.308))), fontWeight: "bold" }} numberOfLines={1} adjustsFontSizeToFit>
+          {showFullTotal ? fmtFull(totalExpense) : fmt(totalExpense)}
+        </Text>
+        <Text style={{ color: "#9ca3af", fontSize: Math.max(9, Math.round(donutInnerRadius * 0.212)) }}>spent</Text>
+      </TouchableOpacity>
+    );
+  }, [selectedCatIdx, filteredCategories, totalExpense, donutInnerRadius, showFullTotal, isDark]);
 
   function navigateToHistory(categoryId: number) {
     setSelectedCatIdx(null);
@@ -663,15 +759,11 @@ const CAT_BAR_SPACING = 12;
                       xAxisLabelTextStyle={{ ...axisStyle, textAlign: "center" }}
                       noOfSections={3}
                       formatYLabel={(v: string) => fmt(Number(v))}
-                      maxValue={catBarData.length > 0
-                        ? Math.ceil(Math.max(...catBarData.map(b => b.value)) * 1.2)
-                        : undefined}
+                      maxValue={catBarMaxValue}
                     />
                   </ScrollView>
                   <View className="flex-row flex-wrap mt-3">
-                    {[...filteredCategories]
-                      .sort((a, b) => catSortOrder === "desc" ? b.total - a.total : a.total - b.total)
-                      .map((c) => {
+                    {sortedBarLegend.map((c) => {
                       const inOthers = !catIdsInTopBars.has(c.categoryId);
                       const targetCatId = inOthers ? -1 : c.categoryId;
                       const isSelected = catBarSelectedCatId === targetCatId;
@@ -718,45 +810,11 @@ const CAT_BAR_SPACING = 12;
                     innerRadius={donutInnerRadius}
                     innerCircleColor={isDark ? "#111827" : "#ffffff"}
                     showText={false}
-                    centerLabelComponent={() => {
-                      const sel = selectedCatIdx !== null ? filteredCategories[selectedCatIdx] : null;
-                      if (sel) {
-                        const pct = (sel.total / totalExpense * 100).toFixed(1);
-                        return (
-                          <TouchableOpacity
-                            onPress={() => setShowFullTotal(v => !v)}
-                            style={{ alignItems: "center" }}
-                            activeOpacity={0.7}
-                          >
-                            <Text style={{ color: sel.categoryColor, fontSize: Math.max(11, Math.round(donutInnerRadius * (showFullTotal ? 0.24 : 0.385))), fontWeight: "bold" }} numberOfLines={1} adjustsFontSizeToFit>
-                              {showFullTotal ? fmtFull(sel.total) : `${pct}%`}
-                            </Text>
-                            <Text style={{ color: "#9ca3af", fontSize: Math.max(9, Math.round(donutInnerRadius * 0.192)), textAlign: "center", maxWidth: Math.round(donutInnerRadius * 1.4) }} numberOfLines={2}>
-                              {sel.categoryName}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      }
-                      return (
-                        <TouchableOpacity
-                          onPress={() => setShowFullTotal(v => !v)}
-                          style={{ alignItems: "center" }}
-                          activeOpacity={0.7}
-                        >
-                          <Text style={{ color: isDark ? "#ffffff" : "#1f2937", fontSize: Math.max(10, Math.round(donutInnerRadius * (showFullTotal ? 0.22 : 0.308))), fontWeight: "bold" }} numberOfLines={1} adjustsFontSizeToFit>
-                            {showFullTotal ? fmtFull(totalExpense) : fmt(totalExpense)}
-                          </Text>
-                          <Text style={{ color: "#9ca3af", fontSize: Math.max(9, Math.round(donutInnerRadius * 0.212)) }}>spent</Text>
-                        </TouchableOpacity>
-                      );
-                    }}
+                    centerLabelComponent={renderCenterLabel}
                   />
                 </View>
                 <View className="flex-row flex-wrap mt-3">
-                  {filteredCategories
-                    .map((c, idx) => ({ ...c, idx }))
-                    .sort((a, b) => b.total - a.total)
-                    .map(({ idx, ...c }) => {
+                  {sortedDonutLegend.map(({ idx, ...c }) => {
                     const isSelected = selectedCatIdx === idx;
                     return (
                       <TouchableOpacity

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { memo, useCallback, useState, useEffect, useRef } from "react";
 import {
   View, Text, TouchableOpacity, FlatList, Modal,
   TouchableWithoutFeedback, Alert,
@@ -8,35 +8,18 @@ import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColorScheme } from "nativewind";
 import ReanimatedSwipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
-import Animated, { useAnimatedStyle, interpolate, type SharedValue } from "react-native-reanimated";
 import {
   getAppNotifications, deleteAppNotification, markAllNotificationsRead,
   type NotificationWithTransaction,
 } from "@/db/queries";
 import { useEditStore } from "@/stores/edit-store";
 import { useNotificationsStore } from "@/stores/notifications-store";
+import { SwipeAction } from "@/components/SwipeAction";
 import type { TransactionWithMeta } from "@/db/queries";
 
-function DeleteAction({ drag, onPress }: { drag: SharedValue<number>; onPress: () => void }) {
-  const style = useAnimatedStyle(() => ({
-    transform: [{ scale: interpolate(drag.value, [-80, -40], [1, 0.7], "clamp") }],
-    opacity: interpolate(drag.value, [-72, -40], [1, 0], "clamp"),
-  }));
-  return (
-    <TouchableOpacity
-      onPress={onPress}
-      activeOpacity={0.85}
-      className="bg-red-500 w-20 rounded-2xl items-center justify-center ml-2"
-    >
-      <Animated.View style={style} className="items-center gap-1">
-        <Ionicons name="trash-outline" size={22} color="#ffffff" />
-        <Text className="text-white text-xs font-bold">Delete</Text>
-      </Animated.View>
-    </TouchableOpacity>
-  );
-}
+const ItemSeparator = () => <View style={{ height: 8 }} />;
 
-function NotifRow({
+const NotifRow = memo(function NotifRow({
   notif,
   onLogNow,
   onDelete,
@@ -61,7 +44,7 @@ function NotifRow({
       friction={2}
       rightThreshold={40}
       renderRightActions={(_, drag) => (
-        <DeleteAction drag={drag} onPress={confirmDelete} />
+        <SwipeAction drag={drag} onPress={confirmDelete} />
       )}
     >
       <View className={`bg-white dark:bg-gray-900 rounded-2xl px-4 py-3 gap-2 border ${
@@ -95,7 +78,7 @@ function NotifRow({
       </View>
     </ReanimatedSwipeable>
   );
-}
+});
 
 type Props = {
   visible: boolean;
@@ -130,7 +113,7 @@ export function NotificationsSheet({ visible, onClose }: Props) {
     }
   }
 
-  function handleLogNow(notif: NotificationWithTransaction) {
+  const handleLogNow = useCallback((notif: NotificationWithTransaction) => {
     const template: TransactionWithMeta = {
       id: notif.recurringTransactionId,
       name: notif.transactionName,
@@ -161,13 +144,21 @@ export function NotificationsSheet({ visible, onClose }: Props) {
     });
     onClose();
     router.navigate("/(tabs)/add");
-  }
+  }, [setTemplate, setRecurringSource, onClose]);
 
-  async function handleDelete(id: number) {
+  const handleDelete = useCallback(async (id: number) => {
     await deleteAppNotification(id);
     setNotifications((prev) => prev.filter((n) => n.id !== id));
     await refreshUnreadCount();
-  }
+  }, [refreshUnreadCount]);
+
+  const renderItem = useCallback(({ item }: { item: NotificationWithTransaction }) => (
+    <NotifRow
+      notif={item}
+      onLogNow={handleLogNow}
+      onDelete={handleDelete}
+    />
+  ), [handleLogNow, handleDelete]);
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -213,15 +204,9 @@ export function NotificationsSheet({ visible, onClose }: Props) {
                   data={notifications}
                   keyExtractor={(item) => item.id.toString()}
                   contentContainerStyle={{ padding: 16 }}
-                  ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
+                  ItemSeparatorComponent={ItemSeparator}
                   showsVerticalScrollIndicator={false}
-                  renderItem={({ item }) => (
-                    <NotifRow
-                      notif={item}
-                      onLogNow={handleLogNow}
-                      onDelete={handleDelete}
-                    />
-                  )}
+                  renderItem={renderItem}
                 />
               )}
             </View>

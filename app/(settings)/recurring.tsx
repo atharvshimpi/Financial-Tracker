@@ -1,13 +1,14 @@
-import { useState, useCallback, useRef } from "react";
+import { memo, useState, useCallback, useRef } from "react";
 import { View, Text, FlatList, RefreshControl, TouchableOpacity, Alert } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import ReanimatedSwipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
-import Animated, { useAnimatedStyle, interpolate, type SharedValue } from "react-native-reanimated";
 
 import { getFilteredTransactions, removeRecurringFromTransaction, type TransactionWithMeta } from "@/db/queries";
 import { CategoryIcon } from "@/components/CategoryIcon";
+import { SwipeAction } from "@/components/SwipeAction";
+import { toLocalDateStr } from "@/lib/dates";
 import { useEditStore } from "@/stores/edit-store";
 import { cancelRecurringNotification } from "@/lib/notifications";
 
@@ -27,44 +28,23 @@ function formatAmount(amount: number, type: "income" | "expense"): string {
   return `${type === "income" ? "+" : "-"}₹${formatted}`;
 }
 
-function StopAction({ drag, onPress }: { drag: SharedValue<number>; onPress: () => void }) {
-  const style = useAnimatedStyle(() => ({
-    transform: [{ scale: interpolate(drag.value, [-80, -40], [1, 0.7], "clamp") }],
-    opacity: interpolate(drag.value, [-72, -40], [1, 0], "clamp"),
-  }));
-  return (
-    <TouchableOpacity
-      onPress={onPress}
-      activeOpacity={0.85}
-      className="bg-orange-500 w-20 rounded-2xl items-center justify-center ml-2"
-    >
-      <Animated.View style={style} className="items-center gap-1">
-        <Ionicons name="stop-circle-outline" size={22} color="#ffffff" />
-        <Text className="text-white text-xs font-bold" style={{ lineHeight: 18 }}>Stop</Text>
-      </Animated.View>
-    </TouchableOpacity>
-  );
-}
-
-function RecurringRow({
+const RecurringRow = memo(function RecurringRow({
   item,
+  todayStr,
   onLogAgain,
   onEdit,
   onDelete,
 }: {
   item: TransactionWithMeta;
-  onLogAgain: () => void;
-  onEdit: () => void;
-  onDelete: () => void;
+  todayStr: string;
+  onLogAgain: (item: TransactionWithMeta) => void;
+  onEdit: (item: TransactionWithMeta) => void;
+  onDelete: (item: TransactionWithMeta) => void;
 }) {
   const swipeRef = useRef<SwipeableMethods>(null);
   const amountColor = item.type === "income" ? "#16a34a" : "#ef4444";
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const isOverdue = item.recurringNextDue
-    ? (() => { const [y, m, d] = item.recurringNextDue!.split("-").map(Number); return new Date(y, m - 1, d) < today; })()
-    : false;
+  const isOverdue = item.recurringNextDue ? item.recurringNextDue < todayStr : false;
 
   function confirmStop() {
     swipeRef.current?.close();
@@ -73,7 +53,7 @@ function RecurringRow({
       `"${item.name}" will no longer repeat. The transaction history is kept.`,
       [
         { text: "Cancel", style: "cancel" },
-        { text: "Stop", style: "destructive", onPress: onDelete },
+        { text: "Stop", style: "destructive", onPress: () => onDelete(item) },
       ]
     );
   }
@@ -84,12 +64,18 @@ function RecurringRow({
       friction={2}
       rightThreshold={40}
       renderRightActions={(_, drag) => (
-        <StopAction drag={drag} onPress={confirmStop} />
+        <SwipeAction
+          drag={drag}
+          onPress={confirmStop}
+          label="Stop"
+          icon="stop-circle-outline"
+          bgClassName="bg-orange-500"
+        />
       )}
     >
       <TouchableOpacity
         activeOpacity={0.7}
-        onLongPress={onEdit}
+        onLongPress={() => onEdit(item)}
         delayLongPress={350}
         className="bg-white dark:bg-gray-900 rounded-2xl px-4 py-3 flex-row items-center gap-3 border border-gray-100 dark:border-gray-800"
       >
@@ -134,7 +120,7 @@ function RecurringRow({
             {formatAmount(item.amount, item.type)}
           </Text>
           <TouchableOpacity
-            onPress={onLogAgain}
+            onPress={() => onLogAgain(item)}
             hitSlop={8}
             className="flex-row items-center gap-1 bg-brand-50 dark:bg-brand-900/20 rounded-full px-3 py-1"
           >
@@ -145,7 +131,7 @@ function RecurringRow({
       </TouchableOpacity>
     </ReanimatedSwipeable>
   );
-}
+});
 
 export default function RecurringScreen() {
   const [items, setItems] = useState<TransactionWithMeta[]>([]);
@@ -153,6 +139,7 @@ export default function RecurringScreen() {
   const setPending = useEditStore((s) => s.setPending);
   const setTemplate = useEditStore((s) => s.setTemplate);
   const setRecurringSource = useEditStore((s) => s.setRecurringSource);
+  const todayStr = toLocalDateStr(new Date());
 
   const load = useCallback(async () => {
     const rows = await getFilteredTransactions({ isRecurring: true });
@@ -167,7 +154,7 @@ export default function RecurringScreen() {
     setRefreshing(false);
   }
 
-  function handleLogAgain(item: TransactionWithMeta) {
+  const handleLogAgain = useCallback((item: TransactionWithMeta) => {
     setTemplate({ ...item, isRecurring: false, recurringFrequency: null, recurringNextDue: null });
     setRecurringSource({
       recurringTransactionId: item.id,
@@ -176,18 +163,28 @@ export default function RecurringScreen() {
       amount: item.amount,
     });
     router.navigate("/(tabs)/add");
-  }
+  }, [setTemplate, setRecurringSource]);
 
-  function handleEdit(item: TransactionWithMeta) {
+  const handleEdit = useCallback((item: TransactionWithMeta) => {
     setPending(item);
     router.push("/edit-transaction");
-  }
+  }, [setPending]);
 
-  async function handleDelete(item: TransactionWithMeta) {
+  const handleDelete = useCallback(async (item: TransactionWithMeta) => {
     await cancelRecurringNotification(item.id);
     await removeRecurringFromTransaction(item.id);
     setItems((prev) => prev.filter((t) => t.id !== item.id));
-  }
+  }, []);
+
+  const renderItem = useCallback(({ item }: { item: TransactionWithMeta }) => (
+    <RecurringRow
+      item={item}
+      todayStr={todayStr}
+      onLogAgain={handleLogAgain}
+      onEdit={handleEdit}
+      onDelete={handleDelete}
+    />
+  ), [todayStr, handleLogAgain, handleEdit, handleDelete]);
 
   return (
     <SafeAreaView className="flex-1 bg-gray-50 dark:bg-gray-950" edges={["bottom"]}>
@@ -197,14 +194,7 @@ export default function RecurringScreen() {
         contentContainerClassName="px-4 gap-2 pb-6 pt-2"
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
-        renderItem={({ item }) => (
-          <RecurringRow
-            item={item}
-            onLogAgain={() => handleLogAgain(item)}
-            onEdit={() => handleEdit(item)}
-            onDelete={() => handleDelete(item)}
-          />
-        )}
+        renderItem={renderItem}
         ListEmptyComponent={
           <View className="items-center justify-center py-20 gap-3">
             <View className="w-20 h-20 rounded-full bg-brand-50 dark:bg-brand-900/20 items-center justify-center">

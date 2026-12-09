@@ -5,7 +5,7 @@ import { categories } from "./schema";
 // Note: drizzle/meta/_journal.json entry 0001 has an older `when` timestamp than 0000,
 // so existing devices rely on ensureRecurringSchema() rather than bumping 0001's timestamp
 // (which would trigger "duplicate column name: recurring_frequency" crashes on upgrade).
-const CURRENT_BOOTSTRAP_VERSION = 1;
+const CURRENT_BOOTSTRAP_VERSION = 2;
 
 const IONICON_NAME_RE = /^[a-z0-9-]+$/;
 
@@ -160,17 +160,45 @@ export async function cleanupOrphanRows() {
   }
 }
 
-// Runs one-time startup seeding, schema fixups, and orphan cleanup gated by SQLite user_version.
+// Deduplicates pre-existing app_notifications rows and creates SQLite indexes idempotently.
+export async function ensureIndexes() {
+  await db.run(sql`
+    DELETE FROM app_notifications
+    WHERE id NOT IN (
+      SELECT MIN(id) FROM app_notifications
+      GROUP BY recurring_transaction_id, due_date
+    )
+  `);
+
+  sqlite.execSync(`
+    CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(transaction_date);
+    CREATE INDEX IF NOT EXISTS idx_transactions_type_date ON transactions(type, transaction_date);
+    CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions(category_id);
+    CREATE INDEX IF NOT EXISTS idx_transactions_recurring_due ON transactions(is_recurring, recurring_next_due);
+    CREATE INDEX IF NOT EXISTS idx_transaction_tags_tag_id ON transaction_tags(tag_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_app_notifications_tx_due ON app_notifications(recurring_transaction_id, due_date);
+    CREATE INDEX IF NOT EXISTS idx_app_notifications_unread ON app_notifications(is_read);
+  `);
+}
+
+// Runs incremental startup seeding, schema fixups, orphan cleanup, and index creation
+// gated by SQLite user_version.
 export async function runDatabaseBootstrap() {
   const currentVersion =
     sqlite.getFirstSync<{ user_version: number }>("PRAGMA user_version;")?.user_version ?? 0;
   if (currentVersion >= CURRENT_BOOTSTRAP_VERSION) return;
 
-  await ensureRecurringSchema();
-  await seedDefaultCategories();
-  await migrateDefaultCategoryIcons();
-  await migrateCategories_v2();
-  await cleanupOrphanRows();
+  if (currentVersion < 1) {
+    await ensureRecurringSchema();
+    await seedDefaultCategories();
+    await migrateDefaultCategoryIcons();
+    await migrateCategories_v2();
+    await cleanupOrphanRows();
+  }
+
+  if (currentVersion < 2) {
+    await ensureIndexes();
+  }
 
   sqlite.execSync(`PRAGMA user_version = ${CURRENT_BOOTSTRAP_VERSION};`);
 }

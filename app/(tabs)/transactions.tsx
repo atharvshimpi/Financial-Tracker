@@ -55,7 +55,8 @@ const PAYMENT_OPTIONS: { label: string; value: "cash" | "upi" | "credit_card" }[
 ];
 
 export default function TransactionsScreen() {
-  const { cycleStart, cycleEnd } = useCycleStore();
+  const cycleStart = useCycleStore((s) => s.cycleStart);
+  const cycleEnd = useCycleStore((s) => s.cycleEnd);
   const [items, setItems] = useState<TransactionWithMeta[]>([]);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -75,7 +76,9 @@ export default function TransactionsScreen() {
   const [sortField, setSortField] = useState<SortField>("date");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [showSortPicker, setShowSortPicker] = useState(false);
+  const [focusTick, setFocusTick] = useState(0);
   const listRef = useRef<FlatList>(null);
+  const requestIdRef = useRef(0);
   const insets = useSafeAreaInsets();
 
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -114,6 +117,7 @@ export default function TransactionsScreen() {
   const load = useCallback(async (
     q: string, t: TypeFilter, tags: number[], dateRng: DateRange, payments: ("cash" | "upi" | "credit_card")[], cats: number[]
   ) => {
+    const reqId = ++requestIdRef.current;
     setLoading(true);
     try {
       const { startDate, endDate } = getPeriodBounds(dateRng, cycleStart, cycleEnd);
@@ -126,39 +130,36 @@ export default function TransactionsScreen() {
         ...(payments.length > 0 && { paymentMethods: payments }),
         ...(cats.length > 0     && { categoryIds: cats }),
       });
-      setItems(rows);
+      if (reqId === requestIdRef.current) {
+        setItems(rows);
+      }
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [cycleStart, cycleEnd]);
 
   useFocusEffect(
     useCallback(() => {
       listRef.current?.scrollToOffset({ offset: 0, animated: false });
+      const pf = consumePendingFilter();
+      if (pf) {
+        setCategoryFilter([pf.categoryId]);
+        const validRanges: DateRange[] = ["all", "today", "week", "month", "year", "cycle"];
+        if (validRanges.includes(pf.period as DateRange)) {
+          setDateRange(pf.period as DateRange);
+        }
+      }
+      getTags().then(setAvailableTags);
+      getCategories().then(setAvailableCategories);
+      setFocusTick((k) => k + 1);
     }, [])
   );
 
-  useFocusEffect(
-    useCallback(() => {
-      const pf = consumePendingFilter();
-      let activeCategoryFilter = categoryFilter;
-      let activeDateRange      = dateRange;
-
-      if (pf) {
-        activeCategoryFilter = [pf.categoryId];
-        setCategoryFilter(activeCategoryFilter);
-        const validRanges: DateRange[] = ["all", "today", "week", "month", "year", "cycle"];
-        if (validRanges.includes(pf.period as DateRange)) {
-          activeDateRange = pf.period as DateRange;
-          setDateRange(activeDateRange);
-        }
-      }
-
-      load(debouncedSearch, typeFilter, tagFilter, activeDateRange, paymentFilter, activeCategoryFilter);
-      getTags().then(setAvailableTags);
-      getCategories().then(setAvailableCategories);
-    }, [load, debouncedSearch, typeFilter, tagFilter, dateRange, paymentFilter, categoryFilter])
-  );
+  useEffect(() => {
+    load(debouncedSearch, typeFilter, tagFilter, dateRange, paymentFilter, categoryFilter);
+  }, [load, debouncedSearch, typeFilter, tagFilter, dateRange, paymentFilter, categoryFilter, focusTick]);
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -166,11 +167,11 @@ export default function TransactionsScreen() {
     setRefreshing(false);
   }
 
-  async function handleDelete(id: number) {
+  const handleDelete = useCallback(async (id: number) => {
     await cancelRecurringNotification(id);
     await deleteTransaction(id);
     setItems((prev) => prev.filter((t) => t.id !== id));
-  }
+  }, []);
 
   function handleTypeFilter(t: TypeFilter) {
     setTypeFilter(t);
@@ -266,25 +267,41 @@ export default function TransactionsScreen() {
     setShowSortPicker(false);
   }
 
-  const sortedItems = [...items].sort((a, b) => {
-    let cmp = 0;
-    if (sortField === "date")   cmp = a.transactionDate.getTime() - b.transactionDate.getTime();
-    if (sortField === "amount") cmp = a.amount - b.amount;
-    if (sortField === "name")   cmp = a.name.localeCompare(b.name);
-    return sortDir === "asc" ? cmp : -cmp;
-  });
+  const sortedItems = useMemo(() => {
+    return [...items].sort((a, b) => {
+      let cmp = 0;
+      if (sortField === "date")   cmp = a.transactionDate.getTime() - b.transactionDate.getTime();
+      if (sortField === "amount") cmp = a.amount - b.amount;
+      if (sortField === "name")   cmp = a.name.localeCompare(b.name);
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+  }, [items, sortField, sortDir]);
 
-  const fmt = (n: number) => "₹" + n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-  const aggDisplay = (() => {
+  const aggDisplay = useMemo(() => {
     if (items.length === 0) return null;
+    const fmtAgg = (n: number) => "₹" + n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     if (aggType === "count") return items.length.toString();
-    if (aggType === "avg")   return fmt(items.reduce((s, i) => s + i.amount, 0) / items.length);
-    if (aggType === "min")   return fmt(Math.min(...items.map((i) => i.amount)));
-    if (aggType === "max")   return fmt(Math.max(...items.map((i) => i.amount)));
-    const net = items.reduce((s, i) => i.type === "income" ? s + i.amount : s - i.amount, 0);
-    return (net >= 0 ? "+" : "-") + fmt(Math.abs(net));
-  })();
+
+    let sum = 0;
+    let net = 0;
+    let min = Infinity;
+    let max = -Infinity;
+    for (const item of items) {
+      sum += item.amount;
+      net += item.type === "income" ? item.amount : -item.amount;
+      if (item.amount < min) min = item.amount;
+      if (item.amount > max) max = item.amount;
+    }
+
+    if (aggType === "avg") return fmtAgg(sum / items.length);
+    if (aggType === "min") return fmtAgg(min);
+    if (aggType === "max") return fmtAgg(max);
+    return (net >= 0 ? "+" : "-") + fmtAgg(Math.abs(net));
+  }, [items, aggType]);
+
+  const renderItem = useCallback(({ item }: { item: TransactionWithMeta }) => (
+    <TransactionCard item={item} onDelete={handleDelete} />
+  ), [handleDelete]);
 
   const aggLabel = AGG_OPTIONS.find((o) => o.type === aggType)!.label;
 
@@ -745,9 +762,11 @@ export default function TransactionsScreen() {
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
         }
-        renderItem={({ item }) => (
-          <TransactionCard item={item} onDelete={handleDelete} />
-        )}
+        renderItem={renderItem}
+        removeClippedSubviews
+        initialNumToRender={15}
+        maxToRenderPerBatch={15}
+        windowSize={7}
         ListEmptyComponent={
           <View className="items-center justify-center py-20 gap-3">
             <View className="w-20 h-20 rounded-full bg-gray-100 dark:bg-gray-800 items-center justify-center">

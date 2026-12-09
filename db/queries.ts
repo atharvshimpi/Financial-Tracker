@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNotNull, like, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
 import { db } from "./index";
 import {
   categories,
@@ -108,57 +108,39 @@ export type TransactionWithMeta = {
   tagNames: string[];
 };
 
-export async function getTransactions(): Promise<TransactionWithMeta[]> {
-  const rows = await db
-    .select({
-      id: transactions.id,
-      name: transactions.name,
-      amount: transactions.amount,
-      type: transactions.type,
-      paymentMethod: transactions.paymentMethod,
-      notes: transactions.notes,
-      transactionDate: transactions.transactionDate,
-      isRecurring: transactions.isRecurring,
-      recurringFrequency: transactions.recurringFrequency,
-      recurringNextDue: transactions.recurringNextDue,
-      createdAt: transactions.createdAt,
-      categoryId: categories.id,
-      categoryName: categories.name,
-      categoryColor: categories.color,
-      categoryIcon: categories.icon,
-    })
-    .from(transactions)
-    .innerJoin(categories, eq(transactions.categoryId, categories.id))
-    .orderBy(desc(transactions.transactionDate), desc(transactions.createdAt));
-
-  if (rows.length === 0) return [];
-
-  // Fetch tag associations in one query
-  const txIds = rows.map((r) => r.id);
-  const tagRows = await db
-    .select({
-      transactionId: transactionTags.transactionId,
-      tagId: tags.id,
-      tagName: tags.name,
-    })
-    .from(transactionTags)
-    .innerJoin(tags, eq(transactionTags.tagId, tags.id))
-    .where(inArray(transactionTags.transactionId, txIds));
-
+// Helper to fetch tags for arbitrary numbers of transaction IDs without hitting
+// SQLite's max host parameter limit (~999).
+async function fetchTagsByTransactionIds(
+  txIds: number[]
+): Promise<Map<number, { ids: number[]; names: string[] }>> {
   const tagMap = new Map<number, { ids: number[]; names: string[] }>();
-  for (const row of tagRows) {
-    if (!tagMap.has(row.transactionId)) {
-      tagMap.set(row.transactionId, { ids: [], names: [] });
+  if (txIds.length === 0) return tagMap;
+
+  const CHUNK_SIZE = 500;
+  for (let i = 0; i < txIds.length; i += CHUNK_SIZE) {
+    const chunk = txIds.slice(i, i + CHUNK_SIZE);
+    const tagRows = await db
+      .select({
+        transactionId: transactionTags.transactionId,
+        tagId: tags.id,
+        tagName: tags.name,
+      })
+      .from(transactionTags)
+      .innerJoin(tags, eq(transactionTags.tagId, tags.id))
+      .where(inArray(transactionTags.transactionId, chunk));
+
+    for (const row of tagRows) {
+      let entry = tagMap.get(row.transactionId);
+      if (!entry) {
+        entry = { ids: [], names: [] };
+        tagMap.set(row.transactionId, entry);
+      }
+      entry.ids.push(row.tagId);
+      entry.names.push(row.tagName);
     }
-    tagMap.get(row.transactionId)!.ids.push(row.tagId);
-    tagMap.get(row.transactionId)!.names.push(row.tagName);
   }
 
-  return rows.map((r) => ({
-    ...r,
-    tagIds: tagMap.get(r.id)?.ids ?? [],
-    tagNames: tagMap.get(r.id)?.names ?? [],
-  }));
+  return tagMap;
 }
 
 export async function insertTransaction(
@@ -187,32 +169,6 @@ export async function deleteTransaction(id: number) {
 
 export async function deleteAllTransactions() {
   await db.delete(transactions);
-}
-
-export async function getTransactionById(id: number): Promise<{
-  id: number;
-  name: string;
-  amount: number;
-  type: "income" | "expense";
-  categoryId: number;
-  paymentMethod: "cash" | "upi" | "credit_card";
-  notes: string | null;
-  transactionDate: Date;
-  isRecurring: boolean;
-  recurringFrequency: RecurringFrequency | null;
-  recurringNextDue: string | null;
-  tagIds: number[];
-} | null> {
-  const rows = await db.select().from(transactions).where(eq(transactions.id, id));
-  if (rows.length === 0) return null;
-  const tx = rows[0];
-
-  const tagRows = await db
-    .select({ tagId: transactionTags.tagId })
-    .from(transactionTags)
-    .where(eq(transactionTags.transactionId, id));
-
-  return { ...tx, tagIds: tagRows.map((r) => r.tagId) };
 }
 
 export async function updateTransaction(
@@ -250,17 +206,20 @@ export type TransactionFilters = {
 };
 
 export async function getFilteredTransactions(
-  filters: TransactionFilters = {}
+  filters: TransactionFilters = {},
+  options: { includeTags?: boolean } = {}
 ): Promise<TransactionWithMeta[]> {
   const conditions = [];
   if (filters.startDate) conditions.push(gte(transactions.transactionDate, filters.startDate));
   if (filters.endDate)   conditions.push(lte(transactions.transactionDate, filters.endDate));
   if (filters.type)      conditions.push(eq(transactions.type, filters.type));
   if (filters.search) {
+    const escaped = filters.search.replace(/[\\%_]/g, "\\$&");
+    const pattern = `%${escaped}%`;
     conditions.push(
       or(
-        like(transactions.name,  `%${filters.search}%`),
-        like(transactions.notes, `%${filters.search}%`)
+        sql`${transactions.name} LIKE ${pattern} ESCAPE '\\'`,
+        sql`${transactions.notes} LIKE ${pattern} ESCAPE '\\'`
       )!
     );
   }
@@ -309,24 +268,11 @@ export async function getFilteredTransactions(
 
   if (rows.length === 0) return [];
 
-  const txIds = rows.map((r) => r.id);
-  const tagRows = await db
-    .select({
-      transactionId: transactionTags.transactionId,
-      tagId: tags.id,
-      tagName: tags.name,
-    })
-    .from(transactionTags)
-    .innerJoin(tags, eq(transactionTags.tagId, tags.id))
-    .where(inArray(transactionTags.transactionId, txIds));
-
-  const tagMap = new Map<number, { ids: number[]; names: string[] }>();
-  for (const row of tagRows) {
-    if (!tagMap.has(row.transactionId))
-      tagMap.set(row.transactionId, { ids: [], names: [] });
-    tagMap.get(row.transactionId)!.ids.push(row.tagId);
-    tagMap.get(row.transactionId)!.names.push(row.tagName);
+  if (options.includeTags === false) {
+    return rows.map((r) => ({ ...r, tagIds: [], tagNames: [] }));
   }
+
+  const tagMap = await fetchTagsByTransactionIds(rows.map((r) => r.id));
 
   return rows.map((r) => ({
     ...r,
@@ -438,29 +384,6 @@ export async function getDueRecurringTransactions(todayStr: string) {
     );
 }
 
-export async function notificationExistsForDate(transactionId: number, dueDate: string) {
-  const rows = await db
-    .select({ id: appNotifications.id })
-    .from(appNotifications)
-    .where(
-      and(
-        eq(appNotifications.recurringTransactionId, transactionId),
-        eq(appNotifications.dueDate, dueDate)
-      )
-    );
-  return rows.length > 0;
-}
-
-export async function createAppNotification(data: {
-  recurringTransactionId: number;
-  title: string;
-  body: string;
-  dueDate: string;
-}) {
-  const result = await db.insert(appNotifications).values(data).returning();
-  return result[0];
-}
-
 export async function getAppNotifications(): Promise<NotificationWithTransaction[]> {
   const rows = await db
     .select({
@@ -486,24 +409,7 @@ export async function getAppNotifications(): Promise<NotificationWithTransaction
   if (rows.length === 0) return [];
 
   const txIds = [...new Set(rows.map((r) => r.recurringTransactionId))];
-  const tagRows = await db
-    .select({
-      transactionId: transactionTags.transactionId,
-      tagId: tags.id,
-      tagName: tags.name,
-    })
-    .from(transactionTags)
-    .innerJoin(tags, eq(transactionTags.tagId, tags.id))
-    .where(inArray(transactionTags.transactionId, txIds));
-
-  const tagMap = new Map<number, { ids: number[]; names: string[] }>();
-  for (const row of tagRows) {
-    if (!tagMap.has(row.transactionId)) {
-      tagMap.set(row.transactionId, { ids: [], names: [] });
-    }
-    tagMap.get(row.transactionId)!.ids.push(row.tagId);
-    tagMap.get(row.transactionId)!.names.push(row.tagName);
-  }
+  const tagMap = await fetchTagsByTransactionIds(txIds);
 
   return rows.map((r) => ({
     ...r,
@@ -553,24 +459,25 @@ export async function advanceRecurringNextDue(
 
 export async function checkAndCreateDueNotifications() {
   const todayStr = toLocalDateStr(new Date());
-
   const due = await getDueRecurringTransactions(todayStr);
 
-  for (const tx of due) {
-    if (!tx.recurringNextDue) continue;
-    const exists = await notificationExistsForDate(tx.id, tx.recurringNextDue);
-    if (!exists) {
+  const toInsert = due
+    .filter((tx): tx is typeof tx & { recurringNextDue: string } => Boolean(tx.recurringNextDue))
+    .map((tx) => {
       const freqLabel = tx.recurringFrequency
         ? tx.recurringFrequency.charAt(0).toUpperCase() + tx.recurringFrequency.slice(1)
         : "Recurring";
       const amtStr = tx.amount.toLocaleString("en-IN", { maximumFractionDigits: 2 });
-      await createAppNotification({
+      return {
         recurringTransactionId: tx.id,
         title: `${freqLabel}: ${tx.name}`,
         body: `Your ${tx.recurringFrequency ?? "recurring"} transaction of ₹${amtStr} is due today.`,
         dueDate: tx.recurringNextDue,
-      });
-    }
+      };
+    });
+
+  if (toInsert.length > 0) {
+    await db.insert(appNotifications).values(toInsert).onConflictDoNothing();
   }
 }
 
@@ -586,28 +493,40 @@ export async function getSummaryStats(
   startDate?: Date,
   endDate?: Date
 ): Promise<SummaryStats> {
-  const [allTime] = await db
-    .select({
-      income:  sql<number>`coalesce(sum(case when ${transactions.type}='income'  then ${transactions.amount} else 0 end),0)`,
-      expense: sql<number>`coalesce(sum(case when ${transactions.type}='expense' then ${transactions.amount} else 0 end),0)`,
-    })
-    .from(transactions);
+  if (!startDate && !endDate) {
+    const [row] = await db
+      .select({
+        income:  sql<number>`coalesce(sum(case when ${transactions.type}='income'  then ${transactions.amount} else 0 end),0)`,
+        expense: sql<number>`coalesce(sum(case when ${transactions.type}='expense' then ${transactions.amount} else 0 end),0)`,
+      })
+      .from(transactions);
+
+    const income = Number(row.income);
+    const expense = Number(row.expense);
+    return {
+      allTimeNet:    income - expense,
+      periodIncome:  income,
+      periodExpense: expense,
+    };
+  }
 
   const periodConditions = [];
   if (startDate) periodConditions.push(gte(transactions.transactionDate, startDate));
   if (endDate)   periodConditions.push(lte(transactions.transactionDate, endDate));
+  const periodCond = and(...periodConditions)!;
 
-  const [period] = await db
+  const [row] = await db
     .select({
-      income:  sql<number>`coalesce(sum(case when ${transactions.type}='income'  then ${transactions.amount} else 0 end),0)`,
-      expense: sql<number>`coalesce(sum(case when ${transactions.type}='expense' then ${transactions.amount} else 0 end),0)`,
+      allIncome:     sql<number>`coalesce(sum(case when ${transactions.type}='income'  then ${transactions.amount} else 0 end),0)`,
+      allExpense:    sql<number>`coalesce(sum(case when ${transactions.type}='expense' then ${transactions.amount} else 0 end),0)`,
+      periodIncome:  sql<number>`coalesce(sum(case when ${transactions.type}='income'  and (${periodCond}) then ${transactions.amount} else 0 end),0)`,
+      periodExpense: sql<number>`coalesce(sum(case when ${transactions.type}='expense' and (${periodCond}) then ${transactions.amount} else 0 end),0)`,
     })
-    .from(transactions)
-    .where(periodConditions.length > 0 ? and(...periodConditions) : undefined);
+    .from(transactions);
 
   return {
-    allTimeNet:    Number(allTime.income)  - Number(allTime.expense),
-    periodIncome:  Number(period.income),
-    periodExpense: Number(period.expense),
+    allTimeNet:    Number(row.allIncome) - Number(row.allExpense),
+    periodIncome:  Number(row.periodIncome),
+    periodExpense: Number(row.periodExpense),
   };
 }

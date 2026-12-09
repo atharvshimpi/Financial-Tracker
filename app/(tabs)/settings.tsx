@@ -87,10 +87,15 @@ function buildCsv(txns: TransactionWithMeta[]): string {
 }
 
 export default function SettingsScreen() {
-  const { lock } = useAppStore();
+  const lock = useAppStore((s) => s.lock);
   const insets = useSafeAreaInsets();
   const { setColorScheme } = useColorScheme();
-  const { cycleStart, cycleEnd, setCycleStart, setCycleEnd, startCycleToday, clearCycle } = useCycleStore();
+  const cycleStart = useCycleStore((s) => s.cycleStart);
+  const cycleEnd = useCycleStore((s) => s.cycleEnd);
+  const setCycleStart = useCycleStore((s) => s.setCycleStart);
+  const setCycleEnd = useCycleStore((s) => s.setCycleEnd);
+  const startCycleToday = useCycleStore((s) => s.startCycleToday);
+  const clearCycle = useCycleStore((s) => s.clearCycle);
 
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [pickerDate,     setPickerDate]     = useState(new Date());

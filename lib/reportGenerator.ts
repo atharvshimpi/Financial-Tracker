@@ -1,4 +1,4 @@
-import { getCategoryBreakdown, getFilteredTransactions } from "@/db/queries";
+import { getFilteredTransactions } from "@/db/queries";
 
 const MONTHS = [
   "January","February","March","April","May","June",
@@ -94,15 +94,36 @@ export async function generateAndShareReport(periodKey: ReportPeriodKey): Promis
 
   const { start, end, rangeLabel } = getPeriodRange(periodKey);
 
-  const [categories, transactions] = await Promise.all([
-    getCategoryBreakdown(start, end),
-    getFilteredTransactions({ startDate: start, endDate: end }),
-  ]);
+  const transactions = await getFilteredTransactions(
+    { startDate: start, endDate: end },
+    { includeTags: false }
+  );
 
-  const income  = transactions.filter(t => t.type === "income").reduce((s, t) => s + t.amount, 0);
-  const expense = transactions.filter(t => t.type === "expense").reduce((s, t) => s + t.amount, 0);
-  const net     = income - expense;
-  const totalExp = categories.reduce((s, c) => s + c.total, 0);
+  let income = 0;
+  let expense = 0;
+  const catTotals = new Map<number, { categoryName: string; categoryColor: string; total: number }>();
+
+  for (const t of transactions) {
+    if (t.type === "income") {
+      income += t.amount;
+    } else {
+      expense += t.amount;
+      const existing = catTotals.get(t.categoryId);
+      if (existing) {
+        existing.total += t.amount;
+      } else {
+        catTotals.set(t.categoryId, {
+          categoryName: t.categoryName,
+          categoryColor: t.categoryColor,
+          total: t.amount,
+        });
+      }
+    }
+  }
+
+  const net = income - expense;
+  const categories = [...catTotals.values()].sort((a, b) => b.total - a.total);
+  const totalExp = expense;
 
   const generatedOn = new Date().toLocaleDateString("en-IN", {
     day: "numeric", month: "short", year: "numeric",
@@ -110,8 +131,7 @@ export async function generateAndShareReport(periodKey: ReportPeriodKey): Promis
 
   // ── Category rows ────────────────────────────────────────────────────────
   const catRows = categories.length > 0
-    ? [...categories]
-        .sort((a, b) => b.total - a.total)
+    ? categories
         .map((c) => {
           const pct = totalExp > 0 ? Math.round(c.total / totalExp * 100) : 0;
           const color = safeColor(c.categoryColor);

@@ -8,7 +8,7 @@ import { useFocusEffect } from "expo-router";
 import { useColorScheme } from "nativewind";
 import ReanimatedSwipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import Animated, {
-  useAnimatedStyle, interpolate, type SharedValue,
+  useAnimatedStyle, type SharedValue,
   useSharedValue, withRepeat, withTiming,
 } from "react-native-reanimated";
 import { Ionicons } from "@expo/vector-icons";
@@ -21,6 +21,7 @@ import {
   updateCategory,
 } from "@/db/queries";
 import { CategoryIcon } from "@/components/CategoryIcon";
+import { SwipeAction } from "@/components/SwipeAction";
 import type { Category } from "@/db/schema";
 
 const COLORS = [
@@ -38,21 +39,6 @@ const ICONS: (keyof typeof Ionicons.glyphMap)[] = [
   "cash-outline", "wallet-outline", "card-outline", "trending-up-outline",
   "shirt-outline", "cut-outline", "phone-portrait-outline", "earth-outline",
 ];
-
-function DeleteAction({ drag, onPress }: { drag: SharedValue<number>; onPress: () => void }) {
-  const style = useAnimatedStyle(() => ({
-    transform: [{ scale: interpolate(drag.value, [-80, -40], [1, 0.7], "clamp") }],
-    opacity: interpolate(drag.value, [-72, -40], [1, 0], "clamp"),
-  }));
-  return (
-    <TouchableOpacity onPress={onPress} activeOpacity={0.85} className="bg-red-500 w-20 rounded-2xl items-center justify-center ml-2">
-      <Animated.View style={style} className="items-center gap-1">
-        <Ionicons name="trash-outline" size={22} color="#ffffff" />
-        <Text className="text-white text-xs font-bold">Delete</Text>
-      </Animated.View>
-    </TouchableOpacity>
-  );
-}
 
 const CategoryRow = memo(function CategoryRow({
   cat, onDelete, onEdit,
@@ -74,7 +60,7 @@ const CategoryRow = memo(function CategoryRow({
       friction={2}
       rightThreshold={40}
       renderRightActions={(_, drag) => (
-        <DeleteAction drag={drag} onPress={handleDeleteTap} />
+        <SwipeAction drag={drag} onPress={handleDeleteTap} />
       )}
     >
       <TouchableOpacity

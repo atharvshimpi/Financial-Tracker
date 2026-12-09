@@ -27,7 +27,13 @@ export function CategoryPicker({ value, type, onChange, error }: Props) {
 
   useEffect(() => {
     getCategories(type).then(setList);
-  }, [type, open]);
+  }, [type]);
+
+  useEffect(() => {
+    if (open) {
+      getCategories(type).then(setList);
+    }
+  }, [open, type]);
 
   const selected = list.find((c) => c.id === value) ?? null;
 
