@@ -1,9 +1,17 @@
 import Constants from "expo-constants";
 import * as Updates from "expo-updates";
 
-const GITHUB_LATEST_RELEASE_URL =
-  "https://api.github.com/repos/atharvshimpi/Financial-Tracker/releases/latest";
+const DEFAULT_RELEASE_REPO = "atharvshimpi/Financial-Tracker";
 const CHECK_TIMEOUT_MS = 8_000;
+
+function getLatestReleaseUrl(): string | null {
+  const configured = Constants.expoConfig?.extra?.releaseRepo;
+  const repo =
+    typeof configured === "string" && /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(configured.trim())
+      ? configured.trim()
+      : DEFAULT_RELEASE_REPO;
+  return `https://api.github.com/repos/${repo}/releases/latest`;
+}
 
 export type AppUpdateInfo =
   | { kind: "ota" }
@@ -51,11 +59,14 @@ type GitHubReleaseResponse = {
 };
 
 async function checkGitHubRelease(): Promise<AppUpdateInfo | null> {
+  const releaseUrl = getLatestReleaseUrl();
+  if (!releaseUrl) return null;
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
 
   try {
-    const res = await fetch(GITHUB_LATEST_RELEASE_URL, {
+    const res = await fetch(releaseUrl, {
       headers: { Accept: "application/vnd.github+json" },
       signal: controller.signal,
     });
