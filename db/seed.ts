@@ -1,6 +1,13 @@
 import { eq, and, sql } from "drizzle-orm";
-import { db } from "./index";
+import { db, sqlite } from "./index";
 import { categories } from "./schema";
+
+// Note: drizzle/meta/_journal.json entry 0001 has an older `when` timestamp than 0000,
+// so existing devices rely on ensureRecurringSchema() rather than bumping 0001's timestamp
+// (which would trigger "duplicate column name: recurring_frequency" crashes on upgrade).
+const CURRENT_BOOTSTRAP_VERSION = 1;
+
+const IONICON_NAME_RE = /^[a-z0-9-]+$/;
 
 const DEFAULT_CATEGORIES = [
   // Expense categories
@@ -32,26 +39,34 @@ export async function seedDefaultCategories() {
   await db.insert(categories).values(DEFAULT_CATEGORIES);
 }
 
-// Updates icons for existing default categories from emoji → Ionicons names.
+// Updates icons for existing default categories from legacy emoji → Ionicons names,
+// without overwriting icons already customized by the user.
 export async function migrateDefaultCategoryIcons() {
-  for (const cat of DEFAULT_CATEGORIES) {
-    await db
-      .update(categories)
-      .set({ icon: cat.icon })
-      .where(eq(categories.name, cat.name));
+  const defaultByName = new Map(DEFAULT_CATEGORIES.map((c) => [c.name, c]));
+  const existing = await db.select().from(categories);
+  for (const row of existing) {
+    const def = defaultByName.get(row.name);
+    if (!def) continue;
+    if (!row.icon || !IONICON_NAME_RE.test(row.icon)) {
+      await db
+        .update(categories)
+        .set({ icon: def.icon })
+        .where(eq(categories.id, row.id));
+    }
   }
 }
 
 // Ensures the recurring + notifications schema columns exist regardless of migration state.
-// Uses try-catch for ALTER TABLE (fails silently when column already exists) and
-// CREATE TABLE IF NOT EXISTS for the notifications table — idempotent on every startup.
 export async function ensureRecurringSchema() {
-  try {
+  const cols = sqlite.getAllSync<{ name: string }>("PRAGMA table_info(transactions);");
+  const colNames = new Set(cols.map((c) => c.name));
+
+  if (!colNames.has("recurring_frequency")) {
     await db.run(sql`ALTER TABLE transactions ADD COLUMN recurring_frequency TEXT`);
-  } catch { /* already exists */ }
-  try {
+  }
+  if (!colNames.has("recurring_next_due")) {
     await db.run(sql`ALTER TABLE transactions ADD COLUMN recurring_next_due TEXT`);
-  } catch { /* already exists */ }
+  }
 
   await db.run(sql`CREATE TABLE IF NOT EXISTS app_notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -103,4 +118,59 @@ export async function migrateCategories_v2() {
       icon: "analytics-outline", isDefault: true,
     });
   }
+}
+
+// Removes orphan join/notification rows and reassigns any transactions pointing to
+// deleted categories (left behind from before PRAGMA foreign_keys = ON was enabled).
+export async function cleanupOrphanRows() {
+  await db.run(sql`
+    DELETE FROM transaction_tags
+    WHERE transaction_id NOT IN (SELECT id FROM transactions)
+       OR tag_id NOT IN (SELECT id FROM tags)
+  `);
+
+  await db.run(sql`
+    DELETE FROM app_notifications
+    WHERE recurring_transaction_id NOT IN (SELECT id FROM transactions)
+  `);
+
+  const allCats = await db.select().from(categories);
+  const expenseFallback =
+    allCats.find((c) => c.type === "expense" && c.name === "Miscellaneous") ??
+    allCats.find((c) => c.type === "expense");
+  if (expenseFallback) {
+    await db.run(sql`
+      UPDATE transactions
+      SET category_id = ${expenseFallback.id}
+      WHERE type = 'expense'
+        AND category_id NOT IN (SELECT id FROM categories)
+    `);
+  }
+
+  const incomeFallback =
+    allCats.find((c) => c.type === "income" && c.name === "Other Income") ??
+    allCats.find((c) => c.type === "income");
+  if (incomeFallback) {
+    await db.run(sql`
+      UPDATE transactions
+      SET category_id = ${incomeFallback.id}
+      WHERE type = 'income'
+        AND category_id NOT IN (SELECT id FROM categories)
+    `);
+  }
+}
+
+// Runs one-time startup seeding, schema fixups, and orphan cleanup gated by SQLite user_version.
+export async function runDatabaseBootstrap() {
+  const currentVersion =
+    sqlite.getFirstSync<{ user_version: number }>("PRAGMA user_version;")?.user_version ?? 0;
+  if (currentVersion >= CURRENT_BOOTSTRAP_VERSION) return;
+
+  await ensureRecurringSchema();
+  await seedDefaultCategories();
+  await migrateDefaultCategoryIcons();
+  await migrateCategories_v2();
+  await cleanupOrphanRows();
+
+  sqlite.execSync(`PRAGMA user_version = ${CURRENT_BOOTSTRAP_VERSION};`);
 }

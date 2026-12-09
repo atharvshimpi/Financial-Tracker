@@ -25,7 +25,7 @@ module.exports = function withFlagSecure(config) {
     contents = contents.replace(
       /^([ \t]*)super\.onCreate\([^)]*\)/m,
       (match, indent) =>
-        `${indent}window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)\n${match}`
+        `${match}\n${indent}window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)`
     );
 
     mod.modResults.contents = contents;

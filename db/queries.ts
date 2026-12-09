@@ -30,6 +30,27 @@ export async function deleteCategory(id: number) {
   await db.delete(categories).where(eq(categories.id, id));
 }
 
+export async function getTransactionCountByCategory(categoryId: number): Promise<number> {
+  const [row] = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(transactions)
+    .where(eq(transactions.categoryId, categoryId));
+  return Number(row?.count ?? 0);
+}
+
+export async function deleteCategoryAndReassign(
+  fromCategoryId: number,
+  toCategoryId: number
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx
+      .update(transactions)
+      .set({ categoryId: toCategoryId, updatedAt: new Date() })
+      .where(eq(transactions.categoryId, fromCategoryId));
+    await tx.delete(categories).where(eq(categories.id, fromCategoryId));
+  });
+}
+
 export async function updateCategory(
   id: number,
   data: { name: string; color: string; icon: string }
@@ -138,16 +159,19 @@ export async function insertTransaction(
   data: Omit<NewTransaction, "id" | "createdAt" | "updatedAt">,
   tagIds: number[] = []
 ) {
-  const result = await db.insert(transactions).values(data).returning();
-  const tx = result[0];
+  const uniqueTagIds = [...new Set(tagIds)];
+  return db.transaction(async (tx) => {
+    const result = await tx.insert(transactions).values(data).returning();
+    const row = result[0];
 
-  if (tagIds.length > 0) {
-    await db.insert(transactionTags).values(
-      tagIds.map((tagId) => ({ transactionId: tx.id, tagId }))
-    );
-  }
+    if (uniqueTagIds.length > 0) {
+      await tx.insert(transactionTags).values(
+        uniqueTagIds.map((tagId) => ({ transactionId: row.id, tagId }))
+      );
+    }
 
-  return tx;
+    return row;
+  });
 }
 
 export async function deleteTransaction(id: number) {
@@ -190,17 +214,20 @@ export async function updateTransaction(
   data: Omit<NewTransaction, "id" | "createdAt" | "updatedAt">,
   tagIds: number[] = []
 ) {
-  await db
-    .update(transactions)
-    .set({ ...data, updatedAt: new Date() })
-    .where(eq(transactions.id, id));
+  const uniqueTagIds = [...new Set(tagIds)];
+  await db.transaction(async (tx) => {
+    await tx
+      .update(transactions)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(transactions.id, id));
 
-  await db.delete(transactionTags).where(eq(transactionTags.transactionId, id));
-  if (tagIds.length > 0) {
-    await db.insert(transactionTags).values(
-      tagIds.map((tagId) => ({ transactionId: id, tagId }))
-    );
-  }
+    await tx.delete(transactionTags).where(eq(transactionTags.transactionId, id));
+    if (uniqueTagIds.length > 0) {
+      await tx.insert(transactionTags).values(
+        uniqueTagIds.map((tagId) => ({ transactionId: id, tagId }))
+      );
+    }
+  });
 }
 
 // ─── Filtered transactions (Dashboard) ──────────────────────────────────────

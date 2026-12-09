@@ -73,7 +73,7 @@ const SECURITY_INFO: Record<BiometricStatus, SecurityInfo> = {
 export default function OnboardingScreen() {
   const [securityStatus, setSecurityStatus] = useState<BiometricStatus | null>(null);
   const [loading, setLoading] = useState(false);
-  const { markOnboarded } = useAppStore();
+  const markOnboarded = useAppStore((s) => s.markOnboarded);
   const { authenticate } = useBiometricLock();
 
   useEffect(() => {
@@ -82,12 +82,14 @@ export default function OnboardingScreen() {
 
   async function handleGetStarted() {
     setLoading(true);
-    await markOnboarded();
-    const success = await authenticate();
-    setLoading(false);
-
-    if (success) {
-      router.replace("/(tabs)");
+    try {
+      const success = await authenticate();
+      if (success) {
+        await markOnboarded();
+        router.replace("/(tabs)");
+      }
+    } finally {
+      setLoading(false);
     }
   }
 

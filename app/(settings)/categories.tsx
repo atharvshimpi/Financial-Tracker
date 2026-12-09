@@ -12,7 +12,14 @@ import Animated, {
   useSharedValue, withRepeat, withTiming,
 } from "react-native-reanimated";
 import { Ionicons } from "@expo/vector-icons";
-import { getCategories, insertCategory, deleteCategory, updateCategory } from "@/db/queries";
+import {
+  getCategories,
+  insertCategory,
+  deleteCategory,
+  deleteCategoryAndReassign,
+  getTransactionCountByCategory,
+  updateCategory,
+} from "@/db/queries";
 import { CategoryIcon } from "@/components/CategoryIcon";
 import type { Category } from "@/db/schema";
 
@@ -56,12 +63,9 @@ const CategoryRow = memo(function CategoryRow({
 }) {
   const swipeRef = useRef<SwipeableMethods>(null);
 
-  function confirmDelete() {
+  function handleDeleteTap() {
     swipeRef.current?.close();
-    Alert.alert("Delete Category", `Delete "${cat.name}"?`, [
-      { text: "Cancel", style: "cancel" },
-      { text: "Delete", style: "destructive", onPress: () => onDelete(cat) },
-    ]);
+    onDelete(cat);
   }
 
   return (
@@ -70,7 +74,7 @@ const CategoryRow = memo(function CategoryRow({
       friction={2}
       rightThreshold={40}
       renderRightActions={(_, drag) => (
-        <DeleteAction drag={drag} onPress={confirmDelete} />
+        <DeleteAction drag={drag} onPress={handleDeleteTap} />
       )}
     >
       <TouchableOpacity
@@ -207,15 +211,74 @@ export default function CategoriesScreen() {
         setCategories((prev) => [...prev, created]);
       }
       closeModal();
+    } catch (e) {
+      Alert.alert("Error", "Could not save category. Please try again.");
+      console.error(e);
     } finally {
       setSaving(false);
     }
   }
 
   const handleDelete = useCallback(async (cat: Category) => {
-    await deleteCategory(cat.id);
-    setCategories((prev) => prev.filter((c) => c.id !== cat.id));
-  }, []);
+    try {
+      const txCount = await getTransactionCountByCategory(cat.id);
+      if (txCount === 0) {
+        Alert.alert("Delete Category", `Delete "${cat.name}"?`, [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Delete",
+            style: "destructive",
+            onPress: async () => {
+              try {
+                await deleteCategory(cat.id);
+                setCategories((prev) => prev.filter((c) => c.id !== cat.id));
+              } catch (e) {
+                Alert.alert("Error", "Could not delete category. Please try again.");
+                console.error(e);
+              }
+            },
+          },
+        ]);
+        return;
+      }
+
+      const fallbackName = cat.type === "expense" ? "Miscellaneous" : "Other Income";
+      const sameType = categories.filter((c) => c.type === cat.type && c.id !== cat.id);
+      const fallback = sameType.find((c) => c.name === fallbackName) ?? sameType[0];
+
+      if (!fallback) {
+        Alert.alert(
+          "Cannot Delete",
+          `"${cat.name}" is used by ${txCount} transaction${txCount === 1 ? "" : "s"} and is the only ${cat.type} category.`
+        );
+        return;
+      }
+
+      Alert.alert(
+        "Category in Use",
+        `"${cat.name}" is used by ${txCount} transaction${txCount === 1 ? "" : "s"}. Move them to "${fallback.name}" and delete this category?`,
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Move & Delete",
+            style: "destructive",
+            onPress: async () => {
+              try {
+                await deleteCategoryAndReassign(cat.id, fallback.id);
+                setCategories((prev) => prev.filter((c) => c.id !== cat.id));
+              } catch (e) {
+                Alert.alert("Error", "Could not reassign and delete category. Please try again.");
+                console.error(e);
+              }
+            },
+          },
+        ]
+      );
+    } catch (e) {
+      Alert.alert("Error", "Could not check category usage. Please try again.");
+      console.error(e);
+    }
+  }, [categories]);
 
   const sections = useMemo(() => [
     { title: "Expense Categories", data: categories.filter((c) => c.type === "expense") },

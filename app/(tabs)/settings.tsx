@@ -9,7 +9,7 @@ import { useColorScheme } from "nativewind";
 import { requireOptionalNativeModule } from "expo-modules-core";
 import { useAppStore } from "@/stores/lock-store";
 import { loadSavedColorScheme, saveColorScheme, type AppColorScheme } from "@/lib/theme";
-import { getFilteredTransactions, deleteAllTransactions, type TransactionWithMeta } from "@/db/queries";
+import { getFilteredTransactions, type TransactionWithMeta } from "@/db/queries";
 import { importCsv, validateCsvHeaders } from "@/lib/csvImport";
 import { generateAndShareReport, REPORT_PERIODS, type ReportPeriodKey } from "@/lib/reportGenerator";
 import {
@@ -270,26 +270,23 @@ export default function SettingsScreen() {
       // Validate headers and count rows — throws immediately if the file is invalid
       const dataRows = validateCsvHeaders(content);
 
-      await new Promise<void>((resolve, reject) => {
+      const mode = await new Promise<"append" | "replace">((resolve, reject) => {
         Alert.alert(
           "Import Options",
           `Found ${dataRows} row${dataRows !== 1 ? "s" : ""}. How would you like to import?`,
           [
             { text: "Cancel", style: "cancel", onPress: () => reject(new Error("cancel")) },
-            { text: "Append", onPress: () => resolve() },
+            { text: "Append", onPress: () => resolve("append") },
             {
               text: "Replace All",
               style: "destructive",
-              onPress: async () => {
-                await deleteAllTransactions();
-                resolve();
-              },
+              onPress: () => resolve("replace"),
             },
           ]
         );
       });
 
-      const { imported, skipped } = await importCsv(content);
+      const { imported, skipped } = await importCsv(content, { replaceAll: mode === "replace" });
 
       const skippedLines = skipped
         .slice(0, 5)

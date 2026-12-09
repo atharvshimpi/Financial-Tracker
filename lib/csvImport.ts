@@ -1,4 +1,8 @@
-import { getCategories, getTags, insertTag, insertTransaction } from "@/db/queries";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { tags, transactions, transactionTags, type NewTransaction } from "@/db/schema";
+import { getCategories, getTags } from "@/db/queries";
+import { cancelRecurringNotification } from "@/lib/notifications";
 
 const EXPECTED_HEADERS = [
   "Date", "Name", "Type", "Amount", "Category",
@@ -10,6 +14,11 @@ export type ImportResult = {
   skipped: { row: number; reason: string }[];
 };
 
+type ValidatedImportRow = {
+  txData: Omit<NewTransaction, "id" | "createdAt" | "updatedAt">;
+  tagNames: string[];
+};
+
 // Strip HTML/XML tags and leading CSV formula-injection characters
 function sanitize(s: string): string {
   return s
@@ -19,78 +28,104 @@ function sanitize(s: string): string {
     .slice(0, 500);
 }
 
-function parseCsvLine(line: string): string[] {
-  const fields: string[] = [];
+// RFC-4180 CSV parser: strips UTF-8 BOM and supports quoted fields with escaped quotes and embedded newlines.
+function parseCsvRecords(raw: string): string[][] {
+  const input = raw.replace(/^\uFEFF/, "");
+  const records: string[][] = [];
+  let row: string[] = [];
   let current = "";
   let inQuotes = false;
 
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
     if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
+      if (inQuotes && input[i + 1] === '"') {
         current += '"';
         i++;
       } else {
         inQuotes = !inQuotes;
       }
     } else if (ch === "," && !inQuotes) {
-      fields.push(current);
+      row.push(current);
       current = "";
+    } else if ((ch === "\r" || ch === "\n") && !inQuotes) {
+      if (ch === "\r" && input[i + 1] === "\n") i++;
+      row.push(current);
+      current = "";
+      if (row.length > 1 || row[0].trim().length > 0) {
+        records.push(row);
+      }
+      row = [];
     } else {
       current += ch;
     }
   }
-  fields.push(current);
-  return fields;
+
+  row.push(current);
+  if (row.length > 1 || row[0].trim().length > 0) {
+    records.push(row);
+  }
+
+  return records;
+}
+
+function extractAndValidateRecords(content: string): string[][] {
+  const records = parseCsvRecords(content);
+  if (records.length === 0) throw new Error("The file is empty.");
+  if (records.length === 1) throw new Error("The file has no data rows.");
+
+  const headers = records[0].map((h) => h.trim());
+  if (
+    headers.length !== EXPECTED_HEADERS.length ||
+    !EXPECTED_HEADERS.every((h, i) => h === headers[i])
+  ) {
+    throw new Error(
+      `Invalid CSV headers.\n\nExpected:\n${EXPECTED_HEADERS.join(", ")}\n\nFound:\n${headers.join(", ")}`
+    );
+  }
+
+  return records.slice(1);
+}
+
+function parseCsvDate(raw: string): Date | null {
+  const trimmed = raw.trim();
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]);
+    const d = Number(isoMatch[3]);
+    const date = new Date(y, m - 1, d, 12, 0, 0);
+    if (date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) {
+      return null;
+    }
+    return date;
+  }
+  const parsed = new Date(trimmed);
+  return isNaN(parsed.getTime()) ? null : parsed;
 }
 
 // Throws immediately if the file is empty or has wrong headers — call this before showing any dialog.
 export function validateCsvHeaders(content: string): number {
-  const lines = content.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (lines.length === 0) throw new Error("The file is empty.");
-  if (lines.length === 1) throw new Error("The file has no data rows.");
-
-  const headers = parseCsvLine(lines[0]).map((h) => h.trim());
-  if (
-    headers.length !== EXPECTED_HEADERS.length ||
-    !EXPECTED_HEADERS.every((h, i) => h === headers[i])
-  ) {
-    throw new Error(
-      `Invalid CSV headers.\n\nExpected:\n${EXPECTED_HEADERS.join(", ")}\n\nFound:\n${headers.join(", ")}`
-    );
-  }
-
-  return lines.length - 1; // number of data rows
+  return extractAndValidateRecords(content).length;
 }
 
-export async function importCsv(content: string): Promise<ImportResult> {
-  const lines = content.split(/\r?\n/).filter((l) => l.trim().length > 0);
-
-  if (lines.length === 0) throw new Error("The file is empty.");
-  if (lines.length === 1) throw new Error("The file has no data rows.");
-
-  // Strict header check
-  const headers = parseCsvLine(lines[0]).map((h) => h.trim());
-  if (
-    headers.length !== EXPECTED_HEADERS.length ||
-    !EXPECTED_HEADERS.every((h, i) => h === headers[i])
-  ) {
-    throw new Error(
-      `Invalid CSV headers.\n\nExpected:\n${EXPECTED_HEADERS.join(", ")}\n\nFound:\n${headers.join(", ")}`
-    );
-  }
+export async function importCsv(
+  content: string,
+  options: { replaceAll?: boolean } = {}
+): Promise<ImportResult> {
+  const dataRows = extractAndValidateRecords(content);
 
   const [categories, existingTags] = await Promise.all([getCategories(), getTags()]);
-  const tagCache = [...existingTags];
 
-  const result: ImportResult = { imported: 0, skipped: [] };
+  const validRows: ValidatedImportRow[] = [];
+  const skipped: { row: number; reason: string }[] = [];
 
-  for (let i = 1; i < lines.length; i++) {
-    const rowNum = i + 1;
-    const fields = parseCsvLine(lines[i]);
+  for (let i = 0; i < dataRows.length; i++) {
+    const rowNum = i + 2;
+    const fields = dataRows[i];
 
     if (fields.length !== EXPECTED_HEADERS.length) {
-      result.skipped.push({ row: rowNum, reason: "wrong number of columns" });
+      skipped.push({ row: rowNum, reason: "wrong number of columns" });
       continue;
     }
 
@@ -102,28 +137,29 @@ export async function importCsv(content: string): Promise<ImportResult> {
     // Validate type
     const type = rawType.trim().toLowerCase();
     if (type !== "income" && type !== "expense") {
-      result.skipped.push({ row: rowNum, reason: `invalid type "${rawType.trim()}"` });
+      skipped.push({ row: rowNum, reason: `invalid type "${rawType.trim()}"` });
       continue;
     }
 
-    // Validate amount
-    const amount = parseFloat(amountStr.trim());
-    if (!isFinite(amount) || amount <= 0) {
-      result.skipped.push({ row: rowNum, reason: `invalid amount "${amountStr.trim()}"` });
+    // Validate amount strictly
+    const trimmedAmt = amountStr.trim();
+    const amount = /^\d+(?:\.\d+)?$/.test(trimmedAmt) ? Number(trimmedAmt) : NaN;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      skipped.push({ row: rowNum, reason: `invalid amount "${trimmedAmt}"` });
       continue;
     }
 
     // Validate date
-    const transactionDate = new Date(dateStr.trim());
-    if (isNaN(transactionDate.getTime())) {
-      result.skipped.push({ row: rowNum, reason: `invalid date "${dateStr.trim()}"` });
+    const transactionDate = parseCsvDate(dateStr);
+    if (!transactionDate) {
+      skipped.push({ row: rowNum, reason: `invalid date "${dateStr.trim()}"` });
       continue;
     }
 
     // Validate payment method
     const payment = rawPayment.trim().toLowerCase();
     if (payment !== "cash" && payment !== "upi" && payment !== "credit_card") {
-      result.skipped.push({ row: rowNum, reason: `invalid payment "${rawPayment.trim()}"` });
+      skipped.push({ row: rowNum, reason: `invalid payment "${rawPayment.trim()}"` });
       continue;
     }
 
@@ -133,36 +169,37 @@ export async function importCsv(content: string): Promise<ImportResult> {
       (c) => c.name.toLowerCase() === categoryName.toLowerCase() && c.type === type
     );
     if (!category) {
-      result.skipped.push({ row: rowNum, reason: `unknown category "${categoryName}" for ${type}` });
+      skipped.push({ row: rowNum, reason: `unknown category "${categoryName}" for ${type}` });
       continue;
     }
 
     // Sanitize name
     const name = sanitize(rawName);
     if (!name) {
-      result.skipped.push({ row: rowNum, reason: "name is empty after sanitization" });
+      skipped.push({ row: rowNum, reason: "name is empty after sanitization" });
       continue;
     }
 
-    // Tags — create unknown ones automatically
-    const tagIds: number[] = [];
+    // Deduplicate tags case-insensitively per row
+    const tagNames: string[] = [];
+    const seenTags = new Set<string>();
     if (rawTags.trim()) {
-      const tagNames = rawTags.split(",").map((t) => sanitize(t)).filter(Boolean);
-      for (const tagName of tagNames) {
-        let tag = tagCache.find((t) => t.name.toLowerCase() === tagName.toLowerCase());
-        if (!tag) {
-          tag = await insertTag({ name: tagName, color: "#6b7280" });
-          tagCache.push(tag);
+      for (const rawTag of rawTags.split(",")) {
+        const tagName = sanitize(rawTag);
+        if (!tagName) continue;
+        const lower = tagName.toLowerCase();
+        if (!seenTags.has(lower)) {
+          seenTags.add(lower);
+          tagNames.push(tagName);
         }
-        tagIds.push(tag.id);
       }
     }
 
     const notes = sanitize(rawNotes) || null;
     const isRecurring = rawRecurring.trim().toLowerCase() === "yes";
 
-    await insertTransaction(
-      {
+    validRows.push({
+      txData: {
         name,
         amount,
         type: type as "income" | "expense",
@@ -172,11 +209,62 @@ export async function importCsv(content: string): Promise<ImportResult> {
         transactionDate,
         isRecurring,
       },
-      tagIds
-    );
-
-    result.imported++;
+      tagNames,
+    });
   }
 
-  return result;
+  if (options.replaceAll && validRows.length === 0) {
+    throw new Error("No valid transactions found in the CSV file. Your existing data was not deleted.");
+  }
+
+  let oldRecurringIds: number[] = [];
+
+  await db.transaction(async (tx) => {
+    if (options.replaceAll) {
+      const recurringRows = await tx
+        .select({ id: transactions.id })
+        .from(transactions)
+        .where(eq(transactions.isRecurring, true));
+      oldRecurringIds = recurringRows.map((r) => r.id);
+      await tx.delete(transactions);
+    }
+
+    const tagMap = new Map<string, number>(
+      existingTags.map((t) => [t.name.toLowerCase(), t.id])
+    );
+
+    for (const row of validRows) {
+      const tagIds: number[] = [];
+      for (const tagName of row.tagNames) {
+        const key = tagName.toLowerCase();
+        let tagId = tagMap.get(key);
+        if (tagId === undefined) {
+          const [created] = await tx
+            .insert(tags)
+            .values({ name: tagName, color: "#6b7280" })
+            .returning();
+          tagId = created.id;
+          tagMap.set(key, tagId);
+        }
+        tagIds.push(tagId);
+      }
+
+      const [inserted] = await tx
+        .insert(transactions)
+        .values(row.txData)
+        .returning();
+
+      if (tagIds.length > 0) {
+        await tx.insert(transactionTags).values(
+          tagIds.map((tagId) => ({ transactionId: inserted.id, tagId }))
+        );
+      }
+    }
+  });
+
+  if (oldRecurringIds.length > 0) {
+    await Promise.all(oldRecurringIds.map((id) => cancelRecurringNotification(id)));
+  }
+
+  return { imported: validRows.length, skipped };
 }

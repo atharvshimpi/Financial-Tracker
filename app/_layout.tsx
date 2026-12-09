@@ -1,7 +1,7 @@
 import "../global.css";
 
 import { useEffect, useRef, useState } from "react";
-import { AppState, View, type AppStateStatus } from "react-native";
+import { AppState, Text, View, type AppStateStatus } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { Stack, router, useRootNavigationState } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -9,7 +9,7 @@ import { useMigrations } from "drizzle-orm/expo-sqlite/migrator";
 import { useColorScheme } from "nativewind";
 import { db } from "@/db";
 import migrations from "@/drizzle/migrations";
-import { seedDefaultCategories, migrateDefaultCategoryIcons, migrateCategories_v2, ensureRecurringSchema } from "@/db/seed";
+import { runDatabaseBootstrap } from "@/db/seed";
 import { useAppStore } from "@/stores/lock-store";
 import { useCycleStore } from "@/stores/settings-store";
 import { useNotificationsStore } from "@/stores/notifications-store";
@@ -23,12 +23,19 @@ export const unstable_settings = {
 
 export default function RootLayout() {
   const { success: migrationsRan, error } = useMigrations(db, migrations);
-  const { isOnboarded, isLocked, lock, checkOnboardingStatus } = useAppStore();
-  const { loadCycleSettings } = useCycleStore();
-  const { refreshUnreadCount, setMigrationsReady } = useNotificationsStore();
+  const isOnboarded = useAppStore((s) => s.isOnboarded);
+  const isLocked = useAppStore((s) => s.isLocked);
+  const lock = useAppStore((s) => s.lock);
+  const checkOnboardingStatus = useAppStore((s) => s.checkOnboardingStatus);
+  const loadCycleSettings = useCycleStore((s) => s.loadCycleSettings);
+  const refreshUnreadCount = useNotificationsStore((s) => s.refreshUnreadCount);
+  const setMigrationsReady = useNotificationsStore((s) => s.setMigrationsReady);
   const navState = useRootNavigationState();
   const [navReady, setNavReady] = useState(false);
+  const [dbReady, setDbReady] = useState(false);
+  const [dbError, setDbError] = useState<string | null>(null);
   const appState = useRef<AppStateStatus>(AppState.currentState);
+  const backgroundedAt = useRef<number | null>(null);
   const { colorScheme, setColorScheme } = useColorScheme();
 
   const isDark = colorScheme === "dark";
@@ -52,35 +59,42 @@ export default function RootLayout() {
   // Seed default categories once migrations complete, then enable notifications
   useEffect(() => {
     if (migrationsRan) {
-      seedDefaultCategories()
-        .then(() => migrateDefaultCategoryIcons())
-        .then(() => migrateCategories_v2())
-        .then(() => ensureRecurringSchema())   // idempotent: adds columns/table if missing
-        .then(() => setMigrationsReady())      // unlock notification queries
-        .then(() => checkAndCreateDueNotifications())
-        .then(() => refreshUnreadCount())
-        .catch(console.error);
+      runDatabaseBootstrap()
+        .then(() => {
+          setMigrationsReady(); // unlock notification queries
+          setDbReady(true);
+          return checkAndCreateDueNotifications().then(() => refreshUnreadCount());
+        })
+        .catch((e) => {
+          console.error("DB bootstrap error:", e);
+          setDbError(e instanceof Error ? e.message : "Failed to initialize database.");
+        });
     }
-  }, [migrationsRan]);
+  }, [migrationsRan, setMigrationsReady, refreshUnreadCount]);
 
   // Set up Android notification channel and foreground handler once on startup
   useEffect(() => { setupNotificationHandler(); setupNotificationChannel(); }, []);
 
-  // Lock app when it goes to background for more than 30 seconds
+  // Lock app when it has been in background/inactive for 30+ seconds (wall-clock based,
+  // because JS timers are suspended while the OS sleeps the app).
   useEffect(() => {
-    let backgroundTimer: ReturnType<typeof setTimeout> | null = null;
-
     const subscription = AppState.addEventListener("change", (nextState) => {
       if (
         appState.current === "active" &&
         (nextState === "background" || nextState === "inactive")
       ) {
-        backgroundTimer = setTimeout(lock, 30_000);
+        if (backgroundedAt.current === null) {
+          backgroundedAt.current = Date.now();
+        }
       }
       if (nextState === "active") {
-        if (backgroundTimer) {
-          clearTimeout(backgroundTimer);
-          backgroundTimer = null;
+        if (backgroundedAt.current !== null) {
+          const elapsed = Date.now() - backgroundedAt.current;
+          backgroundedAt.current = null;
+          const state = useAppStore.getState();
+          if (elapsed >= 30_000 && state.isOnboarded && !state.isLocked) {
+            lock();
+          }
         }
         // Only query notifications DB once migrations are confirmed complete
         if (useNotificationsStore.getState().migrationsReady) {
@@ -94,18 +108,17 @@ export default function RootLayout() {
 
     return () => {
       subscription.remove();
-      if (backgroundTimer) clearTimeout(backgroundTimer);
     };
-  }, [lock]);
+  }, [lock, refreshUnreadCount]);
 
   // Step 1: wait for nav context to exist, then set navReady on next render
   useEffect(() => {
     if (navState?.key) setNavReady(true);
   }, [navState?.key]);
 
-  // Step 2: navigate only after navReady — ensures Expo Router's assertIsReady passes
+  // Step 2: navigate only after navReady and dbReady — ensures Expo Router and DB are ready
   useEffect(() => {
-    if (!navReady || isOnboarded === null) return;
+    if (!navReady || !dbReady || isOnboarded === null) return;
 
     if (!isOnboarded) {
       router.replace("/(onboarding)");
@@ -117,10 +130,29 @@ export default function RootLayout() {
     } else {
       router.replace("/(tabs)");
     }
-  }, [navReady, isOnboarded, isLocked]);
+  }, [navReady, dbReady, isOnboarded, isLocked]);
 
   if (error) {
     console.error("DB migration error:", error);
+  }
+
+  if (error || dbError) {
+    return (
+      <GestureHandlerRootView style={{ flex: 1 }} className={isDark ? "dark" : ""}>
+        <View className="flex-1 items-center justify-center bg-gray-50 dark:bg-gray-950 px-8 gap-3">
+          <Text className="text-red-600 dark:text-red-400 text-xl font-bold text-center">
+            Database Error
+          </Text>
+          <Text className="text-gray-600 dark:text-gray-300 text-sm text-center">
+            Could not initialize your local database. Please restart the app or reinstall after backing up your data.
+          </Text>
+          <Text className="text-gray-400 dark:text-gray-500 text-xs text-center">
+            {error?.message ?? dbError}
+          </Text>
+        </View>
+        <StatusBar style={isDark ? "light" : "dark"} backgroundColor="#15803d" />
+      </GestureHandlerRootView>
+    );
   }
 
   return (
@@ -174,7 +206,7 @@ export default function RootLayout() {
           }}
         />
       </Stack>
-      {(!navReady || isOnboarded === null) && (
+      {(!navReady || !dbReady || isOnboarded === null) && (
         <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "#15803d" }} />
       )}
       <StatusBar style={isDark ? "light" : "dark"} backgroundColor="#15803d" />
