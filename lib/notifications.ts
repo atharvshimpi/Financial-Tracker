@@ -34,6 +34,7 @@ let cachedNotifications: typeof NotificationsType | null | undefined;
 function N(): typeof NotificationsType | null {
   if (cachedNotifications !== undefined) return cachedNotifications;
   try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     cachedNotifications = require("expo-notifications") as typeof NotificationsType;
   } catch {
     cachedNotifications = null;

@@ -104,7 +104,7 @@ function SkeletonList() {
   const opacity = useSharedValue(1);
   useEffect(() => {
     opacity.value = withRepeat(withTiming(0.35, { duration: 700 }), -1, true);
-  }, []);
+  }, [opacity]);
   return (
     <ScrollView className="flex-1" contentContainerClassName="p-4" showsVerticalScrollIndicator={false}>
       <Text className="text-gray-500 dark:text-gray-400 text-xs font-bold uppercase tracking-wider px-1 pt-2 pb-2">

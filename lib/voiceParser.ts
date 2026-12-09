@@ -45,7 +45,7 @@ const WORD_MULTIPLIERS: Record<string, number> = {
   hundred: 100, thousand: 1000, k: 1000, lakh: 100_000, lac: 100_000,
 };
 
-const CATEGORY_PATTERNS: Array<{ re: RegExp; keyword: string }> = [
+const CATEGORY_PATTERNS: { re: RegExp; keyword: string }[] = [
   { re: /\b(food|lunch|dinner|breakfast|restaurant|cafe|eat|snack|meal|pizza|burger|biryani|swiggy|zomato|dominos)\b/i, keyword: "food" },
   { re: /\b(grocery|groceries|vegetable|fruit|sabzi|dmart|bigbasket|blinkit|zepto|kirana)\b/i,                          keyword: "groceries" },
   { re: /\b(transport|transportation|auto|cab|uber|ola|bus|metro|train|rapido|fuel|petrol|toll|parking|rickshaw)\b/i,   keyword: "transport" },
@@ -68,7 +68,7 @@ const CATEGORY_PATTERNS: Array<{ re: RegExp; keyword: string }> = [
 
 const EXPLICIT_CAT = /\bcategory\s+(\w+(?:\s+\w+)?)\b/i;
 
-const PAYMENT_PATTERNS: Array<{ re: RegExp; method: "cash" | "upi" | "credit_card" }> = [
+const PAYMENT_PATTERNS: { re: RegExp; method: "cash" | "upi" | "credit_card" }[] = [
   { re: /\b(upi|gpay|phonepe|paytm|google pay|neft|imps|netbanking|bhim)\b/i, method: "upi" },
   { re: /\b(card|credit card|debit card|visa|mastercard|rupay|swipe)\b/i,     method: "credit_card" },
   { re: /\b(cash|note|coin|atm)\b/i,                                           method: "cash" },

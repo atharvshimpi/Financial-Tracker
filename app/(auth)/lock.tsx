@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { View, Text, TouchableOpacity } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useBiometricLock } from "@/hooks/use-biometric-lock";
@@ -8,11 +8,7 @@ export default function LockScreen() {
   const [authFailed, setAuthFailed] = useState(false);
   const authenticatingRef = useRef(false);
 
-  useEffect(() => {
-    handleAuth();
-  }, []);
-
-  async function handleAuth() {
+  const handleAuth = useCallback(async () => {
     if (authenticatingRef.current) return;
     authenticatingRef.current = true;
     try {
@@ -22,7 +18,11 @@ export default function LockScreen() {
     } finally {
       authenticatingRef.current = false;
     }
-  }
+  }, [authenticate]);
+
+  useEffect(() => {
+    handleAuth();
+  }, [handleAuth]);
 
   return (
     <View className="flex-1 items-center justify-center bg-brand-700 gap-8 px-8">

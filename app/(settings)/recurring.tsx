@@ -202,7 +202,7 @@ export default function RecurringScreen() {
             </View>
             <Text className="text-gray-600 dark:text-gray-400 font-semibold">No recurring transactions</Text>
             <Text className="text-gray-400 dark:text-gray-500 text-sm text-center px-8">
-              Toggle "Recurring" when adding a transaction to track it here
+              Toggle &ldquo;Recurring&rdquo; when adding a transaction to track it here
             </Text>
           </View>
         }

@@ -24,11 +24,10 @@ export function AmountInput({ value, onChange, error, type }: Props) {
         </Text>
         <TextInput
           className="flex-1 text-gray-900 dark:text-gray-100 text-2xl font-bold"
-          style={{ paddingVertical: 0 }}
+          style={{ paddingVertical: 0, includeFontPadding: false }}
           placeholder="0.00"
           placeholderTextColor="#6b7280"
           keyboardType="decimal-pad"
-          includeFontPadding={false}
           textAlignVertical="center"
           value={value}
           onChangeText={(text) => {

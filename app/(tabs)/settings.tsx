@@ -156,6 +156,7 @@ export default function SettingsScreen() {
 
     setBackingUp(true);
     try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { StorageAccessFramework } = require("expo-file-system/legacy") as any;
 
       const txns = await getFilteredTransactions();
@@ -286,6 +287,7 @@ export default function SettingsScreen() {
 
     setImporting(true);
     try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { File } = require("expo-file-system") as typeof import("expo-file-system");
       const picked = await (File as any).pickFileAsync(undefined, "*/*");
       const file = Array.isArray(picked) ? picked[0] : picked;

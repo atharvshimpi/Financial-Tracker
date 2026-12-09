@@ -97,7 +97,7 @@ export default function TransactionsScreen() {
     if (loading) loop.start();
     else loop.stop();
     return () => loop.stop();
-  }, [loading]);
+  }, [loading, shimmerAnim]);
 
   // If cycle is selected but cycleStart is cleared, fall back to all
   useEffect(() => {

@@ -257,13 +257,13 @@ export async function importCsv(
   }
 
   let oldRecurringIds: number[] = [];
-  const scheduledNotifications: Array<{
+  const scheduledNotifications: {
     id: number;
     name: string;
     amount: number;
     frequency: RecurringFrequency;
     nextDue: string;
-  }> = [];
+  }[] = [];
 
   await db.transaction(async (tx) => {
     if (options.replaceAll) {

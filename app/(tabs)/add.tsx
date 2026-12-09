@@ -242,7 +242,7 @@ export default function AddTransactionScreen() {
             <View className="bg-gray-100 dark:bg-gray-800 rounded-2xl px-4 py-2.5 flex-row items-center gap-2">
               <Ionicons name="mic-outline" size={16} color="#9ca3af" />
               <Text className="text-gray-600 dark:text-gray-300 text-sm flex-1 italic" numberOfLines={2}>
-                "{lastTranscript}"
+                &ldquo;{lastTranscript}&rdquo;
               </Text>
               <TouchableOpacity onPress={() => setLastTranscript("")} hitSlop={8}>
                 <Text className="text-gray-400 dark:text-gray-500 text-xs">✕</Text>

@@ -86,7 +86,9 @@ export async function generateAndShareReport(periodKey: ReportPeriodKey): Promis
   let Print: typeof import("expo-print");
   let Sharing: typeof import("expo-sharing");
   try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     Print   = require("expo-print");
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     Sharing = require("expo-sharing");
   } catch {
     throw new Error("rebuild_required");
@@ -285,6 +287,7 @@ body { font-family:Arial,sans-serif; color:#1f2937; background:#fff; }
 
   const { uri } = await Print.printToFileAsync({ html, base64: false });
 
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { moveAsync, deleteAsync, getInfoAsync } = require("expo-file-system/legacy") as any;
   const safeName = rangeLabel.replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_|_$/g, "");
   const dir = uri.substring(0, uri.lastIndexOf("/") + 1);

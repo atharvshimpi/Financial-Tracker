@@ -10,12 +10,11 @@ import { useColorScheme } from "nativewind";
 import ReanimatedSwipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import {
   getAppNotifications, deleteAppNotification, markAllNotificationsRead,
-  type NotificationWithTransaction,
+  type NotificationWithTransaction, type TransactionWithMeta,
 } from "@/db/queries";
 import { useEditStore } from "@/stores/edit-store";
 import { useNotificationsStore } from "@/stores/notifications-store";
 import { SwipeAction } from "@/components/SwipeAction";
-import type { TransactionWithMeta } from "@/db/queries";
 
 const ItemSeparator = () => <View style={{ height: 8 }} />;
 
@@ -94,13 +93,7 @@ export function NotificationsSheet({ visible, onClose }: Props) {
   const setRecurringSource = useEditStore((s) => s.setRecurringSource);
   const refreshUnreadCount = useNotificationsStore((s) => s.refreshUnreadCount);
 
-  useEffect(() => {
-    if (visible) {
-      loadAndMarkRead();
-    }
-  }, [visible]);
-
-  async function loadAndMarkRead() {
+  const loadAndMarkRead = useCallback(async () => {
     try {
       const notifs = await getAppNotifications();
       setNotifications(notifs);
@@ -111,7 +104,13 @@ export function NotificationsSheet({ visible, onClose }: Props) {
     } catch {
       // DB not ready (shouldn't open sheet before migrations, but guard anyway)
     }
-  }
+  }, [refreshUnreadCount]);
+
+  useEffect(() => {
+    if (visible) {
+      loadAndMarkRead();
+    }
+  }, [visible, loadAndMarkRead]);
 
   const handleLogNow = useCallback((notif: NotificationWithTransaction) => {
     const template: TransactionWithMeta = {

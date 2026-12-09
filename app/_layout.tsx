@@ -46,15 +46,15 @@ export default function RootLayout() {
   // Restore saved color scheme preference on mount
   useEffect(() => {
     loadSavedColorScheme().then(setColorScheme);
-  }, []);
+  }, [setColorScheme]);
 
   // Check if user has gone through onboarding before
   useEffect(() => {
     checkOnboardingStatus();
-  }, []);
+  }, [checkOnboardingStatus]);
 
   // Load persisted pay cycle settings
-  useEffect(() => { loadCycleSettings(); }, []);
+  useEffect(() => { loadCycleSettings(); }, [loadCycleSettings]);
 
   // Seed default categories once migrations complete, then enable notifications
   useEffect(() => {

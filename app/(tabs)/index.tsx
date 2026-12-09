@@ -334,12 +334,12 @@ const CAT_BAR_SPACING = 12;
   const [catBarSelectedCatId, setCatBarSelectedCatId] = useState<number | null>(null);
 
   // Refresh badge when dashboard gains focus
-  useFocusEffect(useCallback(() => { refreshUnreadCount(); }, []));
+  useFocusEffect(useCallback(() => { refreshUnreadCount(); }, [refreshUnreadCount]));
 
   // If cycle is selected but cycleStart is cleared, fall back to month
   useEffect(() => {
     if (period === "cycle" && !cycleStart) setPeriod("month");
-  }, [cycleStart]);
+  }, [cycleStart, period]);
 
   useEffect(() => { setSelectedCatIdx(null); setCatBarSelectedCatId(null); }, [excludedCatIds]);
 
