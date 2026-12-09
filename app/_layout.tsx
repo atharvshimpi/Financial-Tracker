@@ -1,6 +1,6 @@
 import "../global.css";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Text, View, type AppStateStatus } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { Stack, router, useRootNavigationState } from "expo-router";
@@ -16,6 +16,10 @@ import { useNotificationsStore } from "@/stores/notifications-store";
 import { loadSavedColorScheme } from "@/lib/theme";
 import { setupNotificationChannel, setupNotificationHandler } from "@/lib/notifications";
 import { checkAndCreateDueNotifications } from "@/db/queries";
+import { checkForAppUpdate, type AppUpdateInfo } from "@/lib/appUpdater";
+import { UpdateModal } from "@/components/UpdateModal";
+
+const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 export const unstable_settings = {
   anchor: "(tabs)",
@@ -34,8 +38,11 @@ export default function RootLayout() {
   const [navReady, setNavReady] = useState(false);
   const [dbReady, setDbReady] = useState(false);
   const [dbError, setDbError] = useState<string | null>(null);
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
   const appState = useRef<AppStateStatus>(AppState.currentState);
   const backgroundedAt = useRef<number | null>(null);
+  const lastUpdateCheckRef = useRef(0);
+  const updateDismissedRef = useRef(false);
   const { colorScheme, setColorScheme } = useColorScheme();
 
   const isDark = colorScheme === "dark";
@@ -75,6 +82,23 @@ export default function RootLayout() {
   // Set up Android notification channel and foreground handler once on startup
   useEffect(() => { setupNotificationHandler(); setupNotificationChannel(); }, []);
 
+  const runUpdateCheck = useCallback(async () => {
+    if (updateDismissedRef.current) return;
+    const now = Date.now();
+    if (now - lastUpdateCheckRef.current < UPDATE_CHECK_INTERVAL_MS) return;
+    lastUpdateCheckRef.current = now;
+    const update = await checkForAppUpdate();
+    if (update && !updateDismissedRef.current) {
+      setAvailableUpdate(update);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (dbReady && isOnboarded === true && !isLocked) {
+      runUpdateCheck();
+    }
+  }, [dbReady, isOnboarded, isLocked, runUpdateCheck]);
+
   // Lock app when it has been in background/inactive for 30+ seconds (wall-clock based,
   // because JS timers are suspended while the OS sleeps the app).
   useEffect(() => {
@@ -88,11 +112,13 @@ export default function RootLayout() {
         }
       }
       if (nextState === "active") {
+        let shouldLock = false;
         if (backgroundedAt.current !== null) {
           const elapsed = Date.now() - backgroundedAt.current;
           backgroundedAt.current = null;
           const state = useAppStore.getState();
           if (elapsed >= 30_000 && state.isOnboarded && !state.isLocked) {
+            shouldLock = true;
             lock();
           }
         }
@@ -101,6 +127,11 @@ export default function RootLayout() {
           checkAndCreateDueNotifications()
             .then(() => refreshUnreadCount())
             .catch(console.error);
+
+          const state = useAppStore.getState();
+          if (!shouldLock && state.isOnboarded && !state.isLocked) {
+            runUpdateCheck();
+          }
         }
       }
       appState.current = nextState;
@@ -109,7 +140,7 @@ export default function RootLayout() {
     return () => {
       subscription.remove();
     };
-  }, [lock, refreshUnreadCount]);
+  }, [lock, refreshUnreadCount, runUpdateCheck]);
 
   // Step 1: wait for nav context to exist, then set navReady on next render
   useEffect(() => {
@@ -209,6 +240,13 @@ export default function RootLayout() {
       {(!navReady || !dbReady || isOnboarded === null) && (
         <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "#15803d" }} />
       )}
+      <UpdateModal
+        update={availableUpdate}
+        onDismiss={() => {
+          updateDismissedRef.current = true;
+          setAvailableUpdate(null);
+        }}
+      />
       <StatusBar style={isDark ? "light" : "dark"} backgroundColor="#15803d" />
     </GestureHandlerRootView>
   );
