@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { Alert } from "react-native";
 import {
   ExpoSpeechRecognitionModule,
@@ -19,6 +19,7 @@ export function useVoiceInput(onTranscript: (transcript: string) => void) {
   const callbackRef   = useRef(onTranscript);
   const langRef       = useRef("en-IN");
   const restartingRef = useRef(false); // true while falling back en-IN → en-US
+  const listeningRef  = useRef(false);
   const doneTimerRef  = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -27,6 +28,10 @@ export function useVoiceInput(onTranscript: (transcript: string) => void) {
   useEffect(() => () => {
     if (doneTimerRef.current)    clearTimeout(doneTimerRef.current);
     if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
+    if (listeningRef.current) {
+      listeningRef.current = false;
+      ExpoSpeechRecognitionModule.abort();
+    }
   }, []);
 
   useSpeechRecognitionEvent("result", (event) => {
@@ -44,6 +49,9 @@ export function useVoiceInput(onTranscript: (transcript: string) => void) {
   });
 
   useSpeechRecognitionEvent("end", () => {
+    if (!restartingRef.current) {
+      listeningRef.current = false;
+    }
     setVoiceState((s) => {
       if (s === "done")          return s; // 1 s timeout above handles this
       if (restartingRef.current) return s; // language-fallback restart in flight
@@ -61,12 +69,14 @@ export function useVoiceInput(onTranscript: (transcript: string) => void) {
       restartTimerRef.current = setTimeout(() => {
         restartTimerRef.current = null;
         restartingRef.current = false;
+        listeningRef.current = true;
         ExpoSpeechRecognitionModule.start({ ...START_BASE, lang: "en-US" });
       }, 150);
       return;
     }
 
     if (event.error === "not-allowed") {
+      listeningRef.current = false;
       Alert.alert(
         "Permission required",
         "Microphone access is needed for voice input. Enable it in Android Settings → Apps → Financial Tracker → Permissions.",
@@ -76,6 +86,7 @@ export function useVoiceInput(onTranscript: (transcript: string) => void) {
     }
 
     if (event.error === "network") {
+      listeningRef.current = false;
       Alert.alert(
         "No connection",
         "Speech recognition needs internet on this device. Check your connection and try again.",
@@ -86,6 +97,7 @@ export function useVoiceInput(onTranscript: (transcript: string) => void) {
 
     // Fatal (service-not-allowed, audio-capture, …)
     if (event.error !== "no-speech" && event.error !== "aborted") {
+      listeningRef.current = false;
       Alert.alert(
         "Microphone unavailable",
         "Speech recognition could not start on this device. Try restarting the app.",
@@ -95,7 +107,7 @@ export function useVoiceInput(onTranscript: (transcript: string) => void) {
     // no-speech / aborted: non-fatal, end event sets state to idle
   });
 
-  async function startListening() {
+  const startListening = useCallback(async () => {
     const { granted } = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
     if (!granted) {
       Alert.alert(
@@ -106,14 +118,16 @@ export function useVoiceInput(onTranscript: (transcript: string) => void) {
     }
     langRef.current       = "en-IN";
     restartingRef.current = false;
+    listeningRef.current  = true;
     setVoiceState("listening");
     ExpoSpeechRecognitionModule.start({ ...START_BASE, lang: "en-IN" });
-  }
+  }, []);
 
-  function stopListening() {
+  const stopListening = useCallback(() => {
+    listeningRef.current = false;
     ExpoSpeechRecognitionModule.stop();
     setVoiceState("idle");
-  }
+  }, []);
 
   return { voiceState, startListening, stopListening };
 }

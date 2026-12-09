@@ -11,6 +11,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { transactionSchema, type TransactionFormValues } from "@/lib/validations";
 import { updateTransaction } from "@/db/queries";
 import { cancelRecurringNotification, scheduleRecurringNotification } from "@/lib/notifications";
+import { addFrequency, toLocalDateStr } from "@/lib/dates";
 import { useEditStore } from "@/stores/edit-store";
 import { TypeToggle } from "@/components/TypeToggle";
 import { AmountInput } from "@/components/AmountInput";
@@ -18,7 +19,7 @@ import { DateField } from "@/components/DateField";
 import { CategoryPicker } from "@/components/CategoryPicker";
 import { PaymentPicker } from "@/components/PaymentPicker";
 import { TagSelector } from "@/components/TagSelector";
-import { RecurringSchedulePicker, dateToStr } from "@/components/RecurringSchedulePicker";
+import { RecurringSchedulePicker } from "@/components/RecurringSchedulePicker";
 
 export default function EditTransactionScreen() {
   const pending = useEditStore((s) => s.pending);
@@ -49,7 +50,7 @@ export default function EditTransactionScreen() {
         }
       : {
           name: "", amount: "", type: "expense",
-          categoryId: undefined as unknown as number,
+          categoryId: undefined,
           paymentMethod: "upi", tagIds: [], notes: "",
           transactionDate: new Date(), isRecurring: false,
           recurringFrequency: undefined, recurringNextDue: undefined,
@@ -61,25 +62,33 @@ export default function EditTransactionScreen() {
   const recurringFrequency = watch("recurringFrequency");
   const accentColor = type === "income" ? "#16a34a" : "#ef4444";
 
+  useEffect(() => {
+    if (!pending) {
+      router.back();
+    }
+  }, [pending]);
+
+  useEffect(() => {
+    return () => setPending(null);
+  }, [setPending]);
+
   // On mount: fill defaults if transaction was recurring but had no schedule set
   useEffect(() => {
     if (pending?.isRecurring && !pending?.recurringFrequency) {
       setValue("recurringFrequency", "monthly");
-      const d = new Date();
-      d.setMonth(d.getMonth() + 1);
-      setValue("recurringNextDue", dateToStr(d));
+      setValue("recurringNextDue", toLocalDateStr(addFrequency(new Date(), "monthly")));
     }
-  }, []);
+  }, [pending, setValue]);
 
   // Auto-set schedule defaults if recurring is toggled on with no frequency yet
   useEffect(() => {
     if (isRecurring && !recurringFrequency) {
       setValue("recurringFrequency", "monthly");
-      const d = new Date();
-      d.setMonth(d.getMonth() + 1);
-      setValue("recurringNextDue", dateToStr(d));
+      setValue("recurringNextDue", toLocalDateStr(addFrequency(new Date(), "monthly")));
     }
-  }, [isRecurring]);
+  }, [isRecurring, recurringFrequency, setValue]);
+
+  if (!pending) return null;
 
   async function onSubmit(data: TransactionFormValues) {
     if (!pending) return;

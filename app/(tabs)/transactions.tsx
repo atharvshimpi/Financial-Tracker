@@ -9,6 +9,8 @@ import { consumePendingFilter } from "@/stores/pending-filter";
 import { useCycleStore } from "@/stores/settings-store";
 import { Ionicons } from "@expo/vector-icons";
 
+import { getPeriodBounds } from "@/lib/dates";
+import { cancelRecurringNotification } from "@/lib/notifications";
 import {
   getFilteredTransactions, deleteTransaction, getTags, getCategories,
   type TransactionWithMeta,
@@ -46,42 +48,11 @@ const BASE_DATE_RANGE_OPTIONS: { label: string; value: DateRange }[] = [
   { label: "Year",  value: "year"  },
 ];
 
-const PAYMENT_OPTIONS = [
+const PAYMENT_OPTIONS: { label: string; value: "cash" | "upi" | "credit_card" }[] = [
   { label: "Cash", value: "cash"        },
   { label: "UPI",  value: "upi"         },
   { label: "Card", value: "credit_card" },
-] as const;
-
-function getDateBounds(range: DateRange, cycleStart?: string | null, cycleEnd?: string | null): { startDate?: Date; endDate?: Date } {
-  if (range === "cycle") {
-    if (!cycleStart) return {};
-    const startDate = new Date(cycleStart + "T00:00:00");
-    const now = new Date();
-    const endDate = cycleEnd
-      ? new Date(Math.min(new Date(cycleEnd + "T23:59:59").getTime(), now.getTime()))
-      : new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
-    return { startDate, endDate };
-  }
-  if (range === "all") return {};
-  const now = new Date();
-  const endDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
-  if (range === "today") {
-    return { startDate: new Date(now.getFullYear(), now.getMonth(), now.getDate()), endDate };
-  }
-  if (range === "week") {
-    const day = now.getDay();
-    const diff = day === 0 ? -6 : 1 - day;
-    return { startDate: new Date(now.getFullYear(), now.getMonth(), now.getDate() + diff), endDate };
-  }
-  if (range === "month") {
-    return { startDate: new Date(now.getFullYear(), now.getMonth(), 1), endDate };
-  }
-  if (range === "year") {
-    return { startDate: new Date(now.getFullYear(), 0, 1), endDate };
-  }
-  return {};
-}
-
+];
 
 export default function TransactionsScreen() {
   const { cycleStart, cycleEnd } = useCycleStore();
@@ -98,7 +69,7 @@ export default function TransactionsScreen() {
   const [showTagPanel, setShowTagPanel] = useState(false);
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
   const [dateRange, setDateRange] = useState<DateRange>("all");
-  const [paymentFilter, setPaymentFilter] = useState<string[]>([]);
+  const [paymentFilter, setPaymentFilter] = useState<("cash" | "upi" | "credit_card")[]>([]);
   const [aggType, setAggType] = useState<AggType>("sum");
   const [showAggPicker, setShowAggPicker] = useState(false);
   const [sortField, setSortField] = useState<SortField>("date");
@@ -125,6 +96,11 @@ export default function TransactionsScreen() {
     return () => loop.stop();
   }, [loading]);
 
+  // If cycle is selected but cycleStart is cleared, fall back to all
+  useEffect(() => {
+    if (dateRange === "cycle" && !cycleStart) setDateRange("all");
+  }, [cycleStart, dateRange]);
+
   // Dynamic date range options — add Cycle only when a start date is configured
   const dateRangeOptions = useMemo(() => {
     const list = [...BASE_DATE_RANGE_OPTIONS];
@@ -136,11 +112,11 @@ export default function TransactionsScreen() {
   }, [cycleStart]);
 
   const load = useCallback(async (
-    q: string, t: TypeFilter, tags: number[], dateRng: DateRange, payments: string[], cats: number[]
+    q: string, t: TypeFilter, tags: number[], dateRng: DateRange, payments: ("cash" | "upi" | "credit_card")[], cats: number[]
   ) => {
     setLoading(true);
     try {
-      const { startDate, endDate } = getDateBounds(dateRng, cycleStart, cycleEnd);
+      const { startDate, endDate } = getPeriodBounds(dateRng, cycleStart, cycleEnd);
       const rows = await getFilteredTransactions({
         ...(t !== "all"         && { type: t }),
         ...(q.trim()            && { search: q.trim() }),
@@ -191,6 +167,7 @@ export default function TransactionsScreen() {
   }
 
   async function handleDelete(id: number) {
+    await cancelRecurringNotification(id);
     await deleteTransaction(id);
     setItems((prev) => prev.filter((t) => t.id !== id));
   }
@@ -218,7 +195,7 @@ export default function TransactionsScreen() {
     setDateRange(range);
   }
 
-  function handlePaymentFilter(method: string) {
+  function handlePaymentFilter(method: "cash" | "upi" | "credit_card") {
     setPaymentFilter((prev) =>
       prev.includes(method) ? prev.filter((m) => m !== method) : [...prev, method]
     );
@@ -696,23 +673,25 @@ export default function TransactionsScreen() {
         {(categoryFilter.length > 0 || tagFilter.length > 0) && !showTagPanel && (
           <View className="flex-row flex-wrap gap-2">
             {(categoryFilter.length > 0) && (
-              <TouchableOpacity
-                onPress={() => setShowTagPanel(true)}
-                activeOpacity={0.7}
-                className="flex-row items-center gap-1.5 bg-brand-50 dark:bg-brand-900/20 border border-brand-200 dark:border-brand-800 rounded-full px-2.5 py-1"
-              >
-                <Ionicons name="grid-outline" size={11} color="#15803d" />
-                <Text className="text-brand-700 dark:text-brand-400 text-xs font-medium">
-                  {noCatSelected
-                    ? "No categories"
-                    : categoryFilter.length === 1
-                    ? (availableCategories.find((c) => c.id === categoryFilter[0])?.name ?? "Category")
-                    : `${categoryFilter.length} categories`}
-                </Text>
+              <View className="flex-row items-center gap-1.5 bg-brand-50 dark:bg-brand-900/20 border border-brand-200 dark:border-brand-800 rounded-full px-2.5 py-1">
+                <TouchableOpacity
+                  onPress={() => setShowTagPanel(true)}
+                  activeOpacity={0.7}
+                  className="flex-row items-center gap-1.5"
+                >
+                  <Ionicons name="grid-outline" size={11} color="#15803d" />
+                  <Text className="text-brand-700 dark:text-brand-400 text-xs font-medium">
+                    {noCatSelected
+                      ? "No categories"
+                      : categoryFilter.length === 1
+                      ? (availableCategories.find((c) => c.id === categoryFilter[0])?.name ?? "Category")
+                      : `${categoryFilter.length} categories`}
+                  </Text>
+                </TouchableOpacity>
                 <TouchableOpacity onPress={clearCategoryFilter} hitSlop={8}>
                   <Ionicons name="close" size={11} color="#15803d" />
                 </TouchableOpacity>
-              </TouchableOpacity>
+              </View>
             )}
             {tagFilter.map((id) => {
               const tag = availableTags.find((t) => t.id === id);

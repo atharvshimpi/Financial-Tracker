@@ -29,12 +29,16 @@ export const DEFAULT_SETTINGS: ReminderSettings = {
   customTimes: [],
 };
 
+let cachedNotifications: typeof NotificationsType | null | undefined;
+
 function N(): typeof NotificationsType | null {
+  if (cachedNotifications !== undefined) return cachedNotifications;
   try {
-    return require("expo-notifications") as typeof NotificationsType;
+    cachedNotifications = require("expo-notifications") as typeof NotificationsType;
   } catch {
-    return null;
+    cachedNotifications = null;
   }
+  return cachedNotifications;
 }
 
 // Tells the OS to show notifications even when the app is in the foreground.
@@ -43,9 +47,10 @@ export function setupNotificationHandler() {
   if (!Notifications) return;
   Notifications.setNotificationHandler({
     handleNotification: async () => ({
-      shouldShowAlert: true,
-      shouldPlaySound: true,
-      shouldSetBadge:  false,
+      shouldShowBanner: true,
+      shouldShowList:   true,
+      shouldPlaySound:  true,
+      shouldSetBadge:   false,
     }),
   });
 }
@@ -88,6 +93,7 @@ export async function scheduleReminder(hour: number, minute: number) {
       type:   Notifications.SchedulableTriggerInputTypes.DAILY,
       hour,
       minute,
+      ...(Platform.OS === "android" ? { channelId: CHANNEL_ID } : {}),
     },
   });
 }
@@ -118,6 +124,7 @@ export async function scheduleRecurringNotification(
 
   const freqLabel = frequency.charAt(0).toUpperCase() + frequency.slice(1);
   const identifier = `recurring-${id}`;
+  const amtStr = amount.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 
   const granted = await requestNotificationPermission();
   if (!granted) return;
@@ -128,13 +135,14 @@ export async function scheduleRecurringNotification(
       identifier,
       content: {
         title: `${freqLabel}: ${name}`,
-        body:  `₹${amount} is due today. Tap to log it.`,
+        body:  `₹${amtStr} is due today. Tap to log it.`,
         sound: true,
         data:  { type: "recurring", transactionId: id },
       },
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.DATE,
         date: triggerDate,
+        ...(Platform.OS === "android" ? { channelId: CHANNEL_ID } : {}),
       },
     });
   } catch {
@@ -171,10 +179,12 @@ export async function loadReminderSettings(): Promise<ReminderSettings> {
   if (customRaw) {
     try { customTimes = JSON.parse(customRaw); } catch { /* ignore corrupt data */ }
   }
+  const parsedHour = hour !== null ? parseInt(hour, 10) : NaN;
+  const parsedMinute = minute !== null ? parseInt(minute, 10) : NaN;
   return {
     enabled:     enabled === "true",
-    hour:        hour   !== null ? parseInt(hour,   10) : DEFAULT_SETTINGS.hour,
-    minute:      minute !== null ? parseInt(minute, 10) : DEFAULT_SETTINGS.minute,
+    hour:        Number.isFinite(parsedHour) && parsedHour >= 0 && parsedHour <= 23 ? parsedHour : DEFAULT_SETTINGS.hour,
+    minute:      Number.isFinite(parsedMinute) && parsedMinute >= 0 && parsedMinute <= 59 ? parsedMinute : DEFAULT_SETTINGS.minute,
     customTimes,
   };
 }

@@ -11,9 +11,8 @@ import ReanimatedSwipeable, { type SwipeableMethods } from "react-native-gesture
 import Animated, { useAnimatedStyle, interpolate, type SharedValue } from "react-native-reanimated";
 import {
   getAppNotifications, deleteAppNotification, markAllNotificationsRead,
-  advanceRecurringNextDue, type NotificationWithTransaction,
+  type NotificationWithTransaction,
 } from "@/db/queries";
-import { scheduleRecurringNotification } from "@/lib/notifications";
 import { useEditStore } from "@/stores/edit-store";
 import { useNotificationsStore } from "@/stores/notifications-store";
 import type { TransactionWithMeta } from "@/db/queries";
@@ -109,6 +108,7 @@ export function NotificationsSheet({ visible, onClose }: Props) {
   const isDark = colorScheme === "dark";
   const [notifications, setNotifications] = useState<NotificationWithTransaction[]>([]);
   const setTemplate = useEditStore((s) => s.setTemplate);
+  const setRecurringSource = useEditStore((s) => s.setRecurringSource);
   const refreshUnreadCount = useNotificationsStore((s) => s.refreshUnreadCount);
 
   useEffect(() => {
@@ -130,14 +130,7 @@ export function NotificationsSheet({ visible, onClose }: Props) {
     }
   }
 
-  async function handleLogNow(notif: NotificationWithTransaction) {
-    if (notif.transactionRecurringFrequency) {
-      const newNextDue = await advanceRecurringNextDue(notif.recurringTransactionId, notif.transactionRecurringFrequency);
-      if (newNextDue) {
-        scheduleRecurringNotification(notif.recurringTransactionId, notif.transactionName, notif.transactionAmount, notif.transactionRecurringFrequency, newNextDue);
-      }
-    }
-
+  function handleLogNow(notif: NotificationWithTransaction) {
     const template: TransactionWithMeta = {
       id: notif.recurringTransactionId,
       name: notif.transactionName,
@@ -154,11 +147,18 @@ export function NotificationsSheet({ visible, onClose }: Props) {
       categoryName: "",
       categoryColor: "",
       categoryIcon: null,
-      tagIds: [],
-      tagNames: [],
+      tagIds: notif.tagIds,
+      tagNames: notif.tagNames,
     };
 
     setTemplate(template);
+    setRecurringSource({
+      recurringTransactionId: notif.recurringTransactionId,
+      frequency: notif.transactionRecurringFrequency,
+      name: notif.transactionName,
+      amount: notif.transactionAmount,
+      notificationId: notif.id,
+    });
     onClose();
     router.navigate("/(tabs)/add");
   }

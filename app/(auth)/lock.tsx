@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View, Text, TouchableOpacity } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useBiometricLock } from "@/hooks/use-biometric-lock";
@@ -6,15 +6,22 @@ import { useBiometricLock } from "@/hooks/use-biometric-lock";
 export default function LockScreen() {
   const { authenticate } = useBiometricLock();
   const [authFailed, setAuthFailed] = useState(false);
+  const authenticatingRef = useRef(false);
 
   useEffect(() => {
     handleAuth();
   }, []);
 
   async function handleAuth() {
-    setAuthFailed(false);
-    const success = await authenticate();
-    if (!success) setAuthFailed(true);
+    if (authenticatingRef.current) return;
+    authenticatingRef.current = true;
+    try {
+      setAuthFailed(false);
+      const success = await authenticate();
+      if (!success) setAuthFailed(true);
+    } finally {
+      authenticatingRef.current = false;
+    }
   }
 
   return (

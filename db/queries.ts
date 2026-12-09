@@ -11,6 +11,12 @@ import {
   type NewTag,
   type AppNotification,
 } from "./schema";
+import {
+  addFrequency,
+  parseLocalDateStr,
+  toLocalDateStr,
+  type RecurringFrequency,
+} from "@/lib/dates";
 
 // ─── Categories ─────────────────────────────────────────────────────────────
 
@@ -91,7 +97,7 @@ export type TransactionWithMeta = {
   notes: string | null;
   transactionDate: Date;
   isRecurring: boolean;
-  recurringFrequency: string | null;
+  recurringFrequency: RecurringFrequency | null;
   recurringNextDue: string | null;
   createdAt: Date;
   categoryId: number;
@@ -193,7 +199,7 @@ export async function getTransactionById(id: number): Promise<{
   notes: string | null;
   transactionDate: Date;
   isRecurring: boolean;
-  recurringFrequency: string | null;
+  recurringFrequency: RecurringFrequency | null;
   recurringNextDue: string | null;
   tagIds: number[];
 } | null> {
@@ -239,7 +245,7 @@ export type TransactionFilters = {
   search?: string;
   isRecurring?: boolean;
   tagIds?: number[];
-  paymentMethods?: string[];
+  paymentMethods?: ("cash" | "upi" | "credit_card")[];
   categoryIds?: number[];
 };
 
@@ -335,7 +341,7 @@ export type CategoryBreakdown = {
   categoryId:    number;
   categoryName:  string;
   categoryColor: string;
-  categoryIcon:  string;
+  categoryIcon:  string | null;
   total:         number;
 };
 
@@ -414,7 +420,9 @@ export type NotificationWithTransaction = AppNotification & {
   transactionCategoryId: number;
   transactionPaymentMethod: "cash" | "upi" | "credit_card";
   transactionNotes: string | null;
-  transactionRecurringFrequency: string | null;
+  transactionRecurringFrequency: RecurringFrequency | null;
+  tagIds: number[];
+  tagNames: string[];
 };
 
 export async function getDueRecurringTransactions(todayStr: string) {
@@ -474,7 +482,34 @@ export async function getAppNotifications(): Promise<NotificationWithTransaction
     .from(appNotifications)
     .innerJoin(transactions, eq(appNotifications.recurringTransactionId, transactions.id))
     .orderBy(desc(appNotifications.createdAt));
-  return rows as NotificationWithTransaction[];
+
+  if (rows.length === 0) return [];
+
+  const txIds = [...new Set(rows.map((r) => r.recurringTransactionId))];
+  const tagRows = await db
+    .select({
+      transactionId: transactionTags.transactionId,
+      tagId: tags.id,
+      tagName: tags.name,
+    })
+    .from(transactionTags)
+    .innerJoin(tags, eq(transactionTags.tagId, tags.id))
+    .where(inArray(transactionTags.transactionId, txIds));
+
+  const tagMap = new Map<number, { ids: number[]; names: string[] }>();
+  for (const row of tagRows) {
+    if (!tagMap.has(row.transactionId)) {
+      tagMap.set(row.transactionId, { ids: [], names: [] });
+    }
+    tagMap.get(row.transactionId)!.ids.push(row.tagId);
+    tagMap.get(row.transactionId)!.names.push(row.tagName);
+  }
+
+  return rows.map((r) => ({
+    ...r,
+    tagIds: tagMap.get(r.recurringTransactionId)?.ids ?? [],
+    tagNames: tagMap.get(r.recurringTransactionId)?.names ?? [],
+  }));
 }
 
 export async function markAllNotificationsRead() {
@@ -500,44 +535,24 @@ export async function removeRecurringFromTransaction(id: number) {
     .where(eq(transactions.id, id));
 }
 
-export async function advanceRecurringNextDue(id: number, frequency: string): Promise<string | null> {
-  const rows = await db.select({ nextDue: transactions.recurringNextDue }).from(transactions).where(eq(transactions.id, id));
+export async function advanceRecurringNextDue(
+  id: number,
+  frequency: RecurringFrequency
+): Promise<string | null> {
+  const rows = await db
+    .select({ nextDue: transactions.recurringNextDue })
+    .from(transactions)
+    .where(eq(transactions.id, id));
   if (rows.length === 0 || !rows[0].nextDue) return null;
 
-  const [yr, mo, dy] = rows[0].nextDue.split("-").map(Number);
-  const d = new Date(yr, mo - 1, dy);
-
-  switch (frequency) {
-    case "daily":   d.setDate(d.getDate() + 1); break;
-    case "weekly":  d.setDate(d.getDate() + 7); break;
-    case "monthly": {
-      // Clamp to month-end to avoid JS overflow (e.g. Jan 31 + 1 month → Mar 3)
-      const targetMonth = d.getMonth() + 1;
-      d.setDate(1);
-      d.setMonth(targetMonth);
-      const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-      d.setDate(Math.min(dy, lastDay));
-      break;
-    }
-    case "yearly": {
-      // Same clamp for Feb 29 in non-leap years
-      const targetYear = d.getFullYear() + 1;
-      d.setDate(1);
-      d.setFullYear(targetYear);
-      const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-      d.setDate(Math.min(dy, lastDay));
-      break;
-    }
-  }
-
-  const next = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const nextDate = addFrequency(parseLocalDateStr(rows[0].nextDue), frequency);
+  const next = toLocalDateStr(nextDate);
   await db.update(transactions).set({ recurringNextDue: next }).where(eq(transactions.id, id));
   return next;
 }
 
 export async function checkAndCreateDueNotifications() {
-  const today = new Date();
-  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const todayStr = toLocalDateStr(new Date());
 
   const due = await getDueRecurringTransactions(todayStr);
 
@@ -548,10 +563,11 @@ export async function checkAndCreateDueNotifications() {
       const freqLabel = tx.recurringFrequency
         ? tx.recurringFrequency.charAt(0).toUpperCase() + tx.recurringFrequency.slice(1)
         : "Recurring";
+      const amtStr = tx.amount.toLocaleString("en-IN", { maximumFractionDigits: 2 });
       await createAppNotification({
         recurringTransactionId: tx.id,
         title: `${freqLabel}: ${tx.name}`,
-        body: `Your ${tx.recurringFrequency ?? "recurring"} transaction of ₹${tx.amount} is due today.`,
+        body: `Your ${tx.recurringFrequency ?? "recurring"} transaction of ₹${amtStr} is due today.`,
         dueDate: tx.recurringNextDue,
       });
     }

@@ -6,10 +6,10 @@ import { Ionicons } from "@expo/vector-icons";
 import ReanimatedSwipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import Animated, { useAnimatedStyle, interpolate, type SharedValue } from "react-native-reanimated";
 
-import { getFilteredTransactions, removeRecurringFromTransaction, advanceRecurringNextDue, type TransactionWithMeta } from "@/db/queries";
+import { getFilteredTransactions, removeRecurringFromTransaction, type TransactionWithMeta } from "@/db/queries";
 import { CategoryIcon } from "@/components/CategoryIcon";
 import { useEditStore } from "@/stores/edit-store";
-import { cancelRecurringNotification, scheduleRecurringNotification } from "@/lib/notifications";
+import { cancelRecurringNotification } from "@/lib/notifications";
 
 const PAYMENT_LABELS = { cash: "Cash", upi: "UPI", credit_card: "Card" };
 const FREQ_LABELS: Record<string, string> = { daily: "Daily", weekly: "Weekly", monthly: "Monthly", yearly: "Yearly" };
@@ -150,7 +150,9 @@ function RecurringRow({
 export default function RecurringScreen() {
   const [items, setItems] = useState<TransactionWithMeta[]>([]);
   const [refreshing, setRefreshing] = useState(false);
-  const { setPending, setTemplate } = useEditStore();
+  const setPending = useEditStore((s) => s.setPending);
+  const setTemplate = useEditStore((s) => s.setTemplate);
+  const setRecurringSource = useEditStore((s) => s.setRecurringSource);
 
   const load = useCallback(async () => {
     const rows = await getFilteredTransactions({ isRecurring: true });
@@ -165,15 +167,14 @@ export default function RecurringScreen() {
     setRefreshing(false);
   }
 
-  async function handleLogAgain(item: TransactionWithMeta) {
-    if (item.recurringFrequency) {
-      const newNextDue = await advanceRecurringNextDue(item.id, item.recurringFrequency);
-      if (newNextDue) {
-        scheduleRecurringNotification(item.id, item.name, item.amount, item.recurringFrequency, newNextDue);
-        setItems((prev) => prev.map((t) => t.id === item.id ? { ...t, recurringNextDue: newNextDue } : t));
-      }
-    }
+  function handleLogAgain(item: TransactionWithMeta) {
     setTemplate({ ...item, isRecurring: false, recurringFrequency: null, recurringNextDue: null });
+    setRecurringSource({
+      recurringTransactionId: item.id,
+      frequency: item.recurringFrequency,
+      name: item.name,
+      amount: item.amount,
+    });
     router.navigate("/(tabs)/add");
   }
 

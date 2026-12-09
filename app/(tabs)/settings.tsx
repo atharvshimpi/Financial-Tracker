@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View, Text, TouchableOpacity, ScrollView, Alert, Switch, Modal, TouchableWithoutFeedback } from "react-native";
 import DateTimePicker, { type DateTimePickerEvent } from "@react-native-community/datetimepicker";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -9,6 +9,7 @@ import { useColorScheme } from "nativewind";
 import { requireOptionalNativeModule } from "expo-modules-core";
 import { useAppStore } from "@/stores/lock-store";
 import { loadSavedColorScheme, saveColorScheme, type AppColorScheme } from "@/lib/theme";
+import { toLocalDateStr } from "@/lib/dates";
 import { getFilteredTransactions, type TransactionWithMeta } from "@/db/queries";
 import { importCsv, validateCsvHeaders } from "@/lib/csvImport";
 import { generateAndShareReport, REPORT_PERIODS, type ReportPeriodKey } from "@/lib/reportGenerator";
@@ -68,9 +69,9 @@ const MENU: MenuItem[] = [
 
 function buildCsv(txns: TransactionWithMeta[]): string {
   const esc = (s: string) => `"${s.replace(/"/g, '""')}"`;
-  const header = "Date,Name,Type,Amount,Category,Payment,Tags,Notes,Recurring";
+  const header = "Date,Name,Type,Amount,Category,Payment,Tags,Notes,Recurring,Frequency,NextDue";
   const rows = txns.map((t) => [
-    new Date(t.transactionDate).toLocaleDateString("en-CA"),
+    toLocalDateStr(new Date(t.transactionDate)),
     esc(t.name),
     t.type,
     t.amount.toFixed(2),
@@ -79,6 +80,8 @@ function buildCsv(txns: TransactionWithMeta[]): string {
     t.tagNames.length > 0 ? esc(t.tagNames.join(", ")) : "",
     t.notes ? esc(t.notes) : "",
     t.isRecurring ? "Yes" : "No",
+    t.isRecurring && t.recurringFrequency ? t.recurringFrequency : "",
+    t.isRecurring && t.recurringNextDue ? t.recurringNextDue : "",
   ].join(","));
   return [header, ...rows].join("\n");
 }
@@ -103,7 +106,15 @@ export default function SettingsScreen() {
   function onDateChange(event: DateTimePickerEvent, date?: Date) {
     setShowDatePicker(false);
     if (event.type === "dismissed" || !date) return;
-    const iso = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    const iso = toLocalDateStr(date);
+    if (pickerField === "end" && cycleStart && iso < cycleStart) {
+      Alert.alert("Invalid date", "End date cannot be earlier than the cycle start date.");
+      return;
+    }
+    if (pickerField === "start" && cycleEnd && iso > cycleEnd) {
+      Alert.alert("Invalid date", "Start date cannot be later than the cycle end date.");
+      return;
+    }
     if (pickerField === "start") setCycleStart(iso);
     else setCycleEnd(iso);
   }
@@ -115,6 +126,7 @@ export default function SettingsScreen() {
   const [reminder, setReminder] = useState<ReminderSettings>({ enabled: false, hour: 22, minute: 0, customTimes: [] });
   const [showTimePicker, setShowTimePicker] = useState(false);
   const [timePickerDate, setTimePickerDate] = useState(new Date());
+  const reminderBusyRef = useRef(false);
 
   useEffect(() => { loadReminderSettings().then(setReminder); }, []);
 
@@ -190,19 +202,26 @@ export default function SettingsScreen() {
       Alert.alert("Rebuild required", "Run `eas build --profile development --platform android` to enable reminders.");
       return;
     }
-    setReminder(prev => ({ ...prev, enabled: value }));
-    if (value) {
-      const granted = await requestNotificationPermission();
-      if (!granted) {
-        setReminder(prev => ({ ...prev, enabled: false }));
-        Alert.alert("Permission denied", "Enable notifications for this app in Android Settings to use reminders.");
-        return;
+    if (reminderBusyRef.current) return;
+    reminderBusyRef.current = true;
+    const current = reminder;
+    try {
+      setReminder((prev) => ({ ...prev, enabled: value }));
+      if (value) {
+        const granted = await requestNotificationPermission();
+        if (!granted) {
+          setReminder((prev) => ({ ...prev, enabled: false }));
+          Alert.alert("Permission denied", "Enable notifications for this app in Android Settings to use reminders.");
+          return;
+        }
+        await scheduleReminder(current.hour, current.minute);
+      } else {
+        await cancelReminder();
       }
-      await scheduleReminder(reminder.hour, reminder.minute);
-    } else {
-      await cancelReminder();
+      await saveReminderSettings({ ...current, enabled: value });
+    } finally {
+      reminderBusyRef.current = false;
     }
-    await saveReminderSettings({ ...reminder, enabled: value });
   }
 
   async function handleReminderTime(hour: number, minute: number) {
@@ -693,7 +712,7 @@ export default function SettingsScreen() {
       </ScrollView>
 
       {/* Period picker modal */}
-      <Modal visible={showReportPicker} transparent animationType="slide">
+      <Modal visible={showReportPicker} transparent animationType="slide" onRequestClose={() => setShowReportPicker(false)}>
         <TouchableWithoutFeedback onPress={() => setShowReportPicker(false)}>
           <View className="flex-1 bg-black/50 justify-end">
             <TouchableWithoutFeedback>

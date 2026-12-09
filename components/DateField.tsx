@@ -68,7 +68,11 @@ export function DateField({ value, onChange }: Props) {
   }
 
   function select(date: Date) {
-    onChange(date);
+    const now = new Date();
+    const resolved = sameDay(date, now)
+      ? now
+      : new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12, 0, 0);
+    onChange(resolved);
     setOpen(false);
   }
 
@@ -94,7 +98,7 @@ export function DateField({ value, onChange }: Props) {
         </Text>
       </TouchableOpacity>
 
-      <Modal visible={open} transparent animationType="fade">
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <TouchableWithoutFeedback onPress={() => setOpen(false)}>
           <View className="flex-1 bg-black/50 items-center justify-center px-4">
             <TouchableWithoutFeedback>

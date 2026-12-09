@@ -2,12 +2,20 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { tags, transactions, transactionTags, type NewTransaction } from "@/db/schema";
 import { getCategories, getTags } from "@/db/queries";
-import { cancelRecurringNotification } from "@/lib/notifications";
+import { cancelRecurringNotification, scheduleRecurringNotification } from "@/lib/notifications";
+import type { RecurringFrequency } from "@/lib/dates";
 
-const EXPECTED_HEADERS = [
+const LEGACY_HEADERS = [
   "Date", "Name", "Type", "Amount", "Category",
   "Payment", "Tags", "Notes", "Recurring",
 ];
+
+const FULL_HEADERS = [
+  ...LEGACY_HEADERS,
+  "Frequency", "NextDue",
+];
+
+const VALID_FREQUENCIES = new Set<RecurringFrequency>(["daily", "weekly", "monthly", "yearly"]);
 
 export type ImportResult = {
   imported: number;
@@ -69,22 +77,29 @@ function parseCsvRecords(raw: string): string[][] {
   return records;
 }
 
-function extractAndValidateRecords(content: string): string[][] {
+function extractAndValidateRecords(content: string): {
+  rows: string[][];
+  hasScheduleColumns: boolean;
+} {
   const records = parseCsvRecords(content);
   if (records.length === 0) throw new Error("The file is empty.");
   if (records.length === 1) throw new Error("The file has no data rows.");
 
   const headers = records[0].map((h) => h.trim());
-  if (
-    headers.length !== EXPECTED_HEADERS.length ||
-    !EXPECTED_HEADERS.every((h, i) => h === headers[i])
-  ) {
+  const isLegacy =
+    headers.length === LEGACY_HEADERS.length &&
+    LEGACY_HEADERS.every((h, i) => h === headers[i]);
+  const isFull =
+    headers.length === FULL_HEADERS.length &&
+    FULL_HEADERS.every((h, i) => h === headers[i]);
+
+  if (!isLegacy && !isFull) {
     throw new Error(
-      `Invalid CSV headers.\n\nExpected:\n${EXPECTED_HEADERS.join(", ")}\n\nFound:\n${headers.join(", ")}`
+      `Invalid CSV headers.\n\nExpected:\n${FULL_HEADERS.join(", ")}\n\nFound:\n${headers.join(", ")}`
     );
   }
 
-  return records.slice(1);
+  return { rows: records.slice(1), hasScheduleColumns: isFull };
 }
 
 function parseCsvDate(raw: string): Date | null {
@@ -106,14 +121,15 @@ function parseCsvDate(raw: string): Date | null {
 
 // Throws immediately if the file is empty or has wrong headers — call this before showing any dialog.
 export function validateCsvHeaders(content: string): number {
-  return extractAndValidateRecords(content).length;
+  return extractAndValidateRecords(content).rows.length;
 }
 
 export async function importCsv(
   content: string,
   options: { replaceAll?: boolean } = {}
 ): Promise<ImportResult> {
-  const dataRows = extractAndValidateRecords(content);
+  const { rows: dataRows, hasScheduleColumns } = extractAndValidateRecords(content);
+  const expectedColCount = hasScheduleColumns ? FULL_HEADERS.length : LEGACY_HEADERS.length;
 
   const [categories, existingTags] = await Promise.all([getCategories(), getTags()]);
 
@@ -124,7 +140,7 @@ export async function importCsv(
     const rowNum = i + 2;
     const fields = dataRows[i];
 
-    if (fields.length !== EXPECTED_HEADERS.length) {
+    if (fields.length !== expectedColCount) {
       skipped.push({ row: rowNum, reason: "wrong number of columns" });
       continue;
     }
@@ -132,6 +148,7 @@ export async function importCsv(
     const [
       dateStr, rawName, rawType, amountStr,
       rawCategory, rawPayment, rawTags, rawNotes, rawRecurring,
+      rawFrequency = "", rawNextDue = "",
     ] = fields;
 
     // Validate type
@@ -198,6 +215,26 @@ export async function importCsv(
     const notes = sanitize(rawNotes) || null;
     const isRecurring = rawRecurring.trim().toLowerCase() === "yes";
 
+    let recurringFrequency: RecurringFrequency | null = null;
+    let recurringNextDue: string | null = null;
+    if (hasScheduleColumns && isRecurring) {
+      const freqCandidate = rawFrequency.trim().toLowerCase() as RecurringFrequency;
+      if (freqCandidate && !VALID_FREQUENCIES.has(freqCandidate)) {
+        skipped.push({ row: rowNum, reason: `invalid recurring frequency "${rawFrequency.trim()}"` });
+        continue;
+      }
+      if (freqCandidate) recurringFrequency = freqCandidate;
+
+      const nextDueCandidate = rawNextDue.trim();
+      if (nextDueCandidate) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDueCandidate) || !parseCsvDate(nextDueCandidate)) {
+          skipped.push({ row: rowNum, reason: `invalid next due date "${nextDueCandidate}"` });
+          continue;
+        }
+        recurringNextDue = nextDueCandidate;
+      }
+    }
+
     validRows.push({
       txData: {
         name,
@@ -208,6 +245,8 @@ export async function importCsv(
         notes,
         transactionDate,
         isRecurring,
+        recurringFrequency,
+        recurringNextDue,
       },
       tagNames,
     });
@@ -218,6 +257,13 @@ export async function importCsv(
   }
 
   let oldRecurringIds: number[] = [];
+  const scheduledNotifications: Array<{
+    id: number;
+    name: string;
+    amount: number;
+    frequency: RecurringFrequency;
+    nextDue: string;
+  }> = [];
 
   await db.transaction(async (tx) => {
     if (options.replaceAll) {
@@ -259,11 +305,35 @@ export async function importCsv(
           tagIds.map((tagId) => ({ transactionId: inserted.id, tagId }))
         );
       }
+
+      if (inserted.isRecurring && inserted.recurringFrequency && inserted.recurringNextDue) {
+        scheduledNotifications.push({
+          id: inserted.id,
+          name: inserted.name,
+          amount: inserted.amount,
+          frequency: inserted.recurringFrequency,
+          nextDue: inserted.recurringNextDue,
+        });
+      }
     }
   });
 
   if (oldRecurringIds.length > 0) {
     await Promise.all(oldRecurringIds.map((id) => cancelRecurringNotification(id)));
+  }
+
+  if (scheduledNotifications.length > 0) {
+    await Promise.all(
+      scheduledNotifications.map((item) =>
+        scheduleRecurringNotification(
+          item.id,
+          item.name,
+          item.amount,
+          item.frequency,
+          item.nextDue
+        )
+      )
+    );
   }
 
   return { imported: validRows.length, skipped };

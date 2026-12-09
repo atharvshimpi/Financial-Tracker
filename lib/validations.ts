@@ -4,12 +4,17 @@ import { z } from "zod";
 // No .default() here — defaults belong in useForm's defaultValues.
 
 export const transactionSchema = z.object({
-  name: z.string().min(1, "Transaction name is required"),
+  name: z.string().trim().min(1, "Transaction name is required"),
   amount: z
     .string()
+    .trim()
     .min(1, "Amount is required")
     .refine(
-      (v) => !isNaN(parseFloat(v)) && parseFloat(v) > 0,
+      (v) => {
+        if (!/^\d+(?:\.\d{1,2})?$/.test(v)) return false;
+        const n = Number(v);
+        return Number.isFinite(n) && n > 0 && n <= 1_000_000_000;
+      },
       "Enter a valid amount greater than 0"
     ),
   type: z.enum(["income", "expense"]),
@@ -21,6 +26,21 @@ export const transactionSchema = z.object({
   isRecurring: z.boolean(),
   recurringFrequency: z.enum(["daily", "weekly", "monthly", "yearly"]).optional(),
   recurringNextDue: z.string().optional(),
+}).superRefine((data, ctx) => {
+  if (data.isRecurring && !data.recurringFrequency) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["recurringFrequency"],
+      message: "Please select a recurring frequency",
+    });
+  }
+  if (data.isRecurring && !data.recurringNextDue) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["recurringNextDue"],
+      message: "Please select the next due date",
+    });
+  }
 });
 
 // Separate hand-written form type so categoryId can start as undefined
@@ -40,7 +60,7 @@ export type TransactionFormValues = {
 };
 
 export const categorySchema = z.object({
-  name: z.string().min(1, "Category name is required").max(30),
+  name: z.string().trim().min(1, "Category name is required").max(30),
   type: z.enum(["income", "expense"]),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Invalid color"),
   icon: z.string().optional(),

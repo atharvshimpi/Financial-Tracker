@@ -197,6 +197,15 @@ export default function CategoriesScreen() {
   async function handleSave() {
     const name = newName.trim();
     if (!name) return;
+    const targetType = editingCategory ? editingCategory.type : newType;
+    if (
+      categories.some(
+        (c) => c.id !== editingCategory?.id && c.type === targetType && c.name.toLowerCase() === name.toLowerCase()
+      )
+    ) {
+      Alert.alert("Category exists", "A category with this name already exists.");
+      return;
+    }
     setSaving(true);
     try {
       if (editingCategory) {
@@ -324,7 +333,7 @@ export default function CategoriesScreen() {
       </TouchableOpacity>
 
       {/* Add / Edit modal */}
-      <Modal visible={modalVisible} transparent animationType="slide">
+      <Modal visible={modalVisible} transparent animationType="slide" onRequestClose={closeModal}>
         <TouchableWithoutFeedback onPress={closeModal}>
           <View className="flex-1 bg-black/40 justify-end">
             <TouchableWithoutFeedback>

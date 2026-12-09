@@ -65,7 +65,7 @@ export function CategoryPicker({ value, type, onChange, error }: Props) {
 
       {error && <Text className="text-red-500 text-xs ml-1">{error}</Text>}
 
-      <Modal visible={open} transparent animationType="slide">
+      <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
         <TouchableWithoutFeedback onPress={() => setOpen(false)}>
           <View className="flex-1 bg-black/40 justify-end">
             <TouchableWithoutFeedback>

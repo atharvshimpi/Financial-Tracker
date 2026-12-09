@@ -38,7 +38,9 @@ export const transactions = sqliteTable("transactions", {
   notes: text("notes"),
   transactionDate: integer("transaction_date", { mode: "timestamp" }).notNull(),
   isRecurring: integer("is_recurring", { mode: "boolean" }).notNull().default(false),
-  recurringFrequency: text("recurring_frequency"),  // "daily"|"weekly"|"monthly"|"yearly"
+  recurringFrequency: text("recurring_frequency", {
+    enum: ["daily", "weekly", "monthly", "yearly"],
+  }),
   recurringNextDue:   text("recurring_next_due"),    // "YYYY-MM-DD"
   createdAt: integer("created_at", { mode: "timestamp" })
     .notNull()

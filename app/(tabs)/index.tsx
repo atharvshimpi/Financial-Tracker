@@ -13,6 +13,7 @@ import { setPendingFilter } from "@/stores/pending-filter";
 import { useCycleStore } from "@/stores/settings-store";
 import { useNotificationsStore } from "@/stores/notifications-store";
 import { NotificationsSheet } from "@/components/NotificationsSheet";
+import { getPeriodBounds, parseLocalDateStr } from "@/lib/dates";
 import {
   getSummaryStats, getCategoryBreakdown, getGroupedTotals,
   type SummaryStats, type CategoryBreakdown, type RawBucket,
@@ -42,40 +43,6 @@ const BAR_CONFIG: Record<Period, { spacing: number }> = {
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-
-function getPeriodDates(period: Period, cycleStart?: string, cycleEnd?: string): { start?: Date; end?: Date } {
-  if (period === "cycle") {
-    if (!cycleStart) return {};
-    const start = new Date(cycleStart + "T00:00:00");
-    const now = new Date();
-    const end = cycleEnd
-      ? new Date(Math.min(new Date(cycleEnd + "T23:59:59").getTime(), now.getTime()))
-      : now;
-    return { start, end };
-  }
-  if (period === "all") return {};
-  const start = new Date();
-  switch (period) {
-    case "today":
-      start.setHours(0, 0, 0, 0);
-      break;
-    case "week": {
-      const d = start.getDay();
-      start.setDate(start.getDate() - (d === 0 ? 6 : d - 1));
-      start.setHours(0, 0, 0, 0);
-      break;
-    }
-    case "month":
-      start.setDate(1);
-      start.setHours(0, 0, 0, 0);
-      break;
-    case "year":
-      start.setMonth(0, 1);
-      start.setHours(0, 0, 0, 0);
-      break;
-  }
-  return { start, end: new Date() };
-}
 
 function granularityFor(period: Period): "hour" | "day" | "month" {
   if (period === "today") return "hour";
@@ -349,17 +316,22 @@ const CAT_BAR_SPACING = 12;
 
   const loadData = useCallback(async (p: Period) => {
     setLoading(true);
-    const { start, end } = getPeriodDates(p, cycleStart ?? undefined, cycleEnd ?? undefined);
-    const gran = granularityFor(p);
-    const [s, cats, grouped] = await Promise.all([
-      getSummaryStats(start, end),
-      getCategoryBreakdown(start, end),
-      getGroupedTotals(gran, start, end),
-    ]);
-    setStats(s);
-    setCategoryData(cats);
-    setGroupedData(grouped);
-    setLoading(false);
+    try {
+      const { startDate: start, endDate: end } = getPeriodBounds(p, cycleStart, cycleEnd);
+      const gran = granularityFor(p);
+      const [s, cats, grouped] = await Promise.all([
+        getSummaryStats(start, end),
+        getCategoryBreakdown(start, end),
+        getGroupedTotals(gran, start, end),
+      ]);
+      setStats(s);
+      setCategoryData(cats);
+      setGroupedData(grouped);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setLoading(false);
+    }
   }, [cycleStart, cycleEnd]);
 
   useFocusEffect(useCallback(() => { loadData(period); }, [loadData, period]));
@@ -378,11 +350,12 @@ const CAT_BAR_SPACING = 12;
     setPeriod(p);
   }
 
-  const { start } = getPeriodDates(period, cycleStart ?? undefined, cycleEnd ?? undefined);
+  const { startDate: start } = getPeriodBounds(period, cycleStart, cycleEnd);
   const cycleEffectiveEnd = useMemo(() => {
     if (period !== "cycle") return undefined;
     if (cycleEnd) {
-      const d = new Date(cycleEnd + "T23:59:59");
+      const d = parseLocalDateStr(cycleEnd);
+      d.setHours(23, 59, 59, 999);
       return d > new Date() ? new Date() : d;
     }
     return new Date();
@@ -418,7 +391,7 @@ const CAT_BAR_SPACING = 12;
         onPress: () => setSelectedCatIdx((prev) => (prev === idx ? null : idx)),
       };
     });
-  }, [donutData, selectedCatIdx]);
+  }, [donutData, selectedCatIdx, isDark]);
 
   const periodLabel  = periods.find((p) => p.key === period)?.label ?? "";
   const periodNet    = stats ? stats.periodIncome - stats.periodExpense : 0;

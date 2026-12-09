@@ -56,16 +56,28 @@ function getPeriodRange(key: ReportPeriodKey): { start?: Date; end?: Date; range
 }
 
 function esc(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function safeColor(hex: string): string {
+  return /^#[0-9a-fA-F]{3,8}$/.test(hex) ? hex : "#6b7280";
 }
 
 function fmtAmt(n: number): string {
-  return "₹" + n.toLocaleString("en-IN", { maximumFractionDigits: 0 });
+  return "₹" + n.toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 }
 
-function fmtTxDate(d: Date): string {
+function fmtTxDate(d: Date, includeYear: boolean): string {
   const date = new Date(d);
-  return `${date.getDate()} ${MONTHS_SHORT[date.getMonth()]}`;
+  const base = `${date.getDate()} ${MONTHS_SHORT[date.getMonth()]}`;
+  return includeYear || date.getFullYear() !== new Date().getFullYear()
+    ? `${base} '${String(date.getFullYear()).slice(2)}`
+    : base;
 }
 
 const PAYMENT_MAP: Record<string, string> = { cash: "Cash", upi: "UPI", credit_card: "Card" };
@@ -98,19 +110,20 @@ export async function generateAndShareReport(periodKey: ReportPeriodKey): Promis
 
   // ── Category rows ────────────────────────────────────────────────────────
   const catRows = categories.length > 0
-    ? categories
+    ? [...categories]
         .sort((a, b) => b.total - a.total)
         .map((c) => {
           const pct = totalExp > 0 ? Math.round(c.total / totalExp * 100) : 0;
+          const color = safeColor(c.categoryColor);
           return `<tr>
             <td style="padding:8px 0;border-bottom:1px solid #f3f4f6;">
               <span style="display:inline-block;width:10px;height:10px;border-radius:50%;
-                background:${c.categoryColor};margin-right:8px;vertical-align:middle;"></span>
+                background:${color};margin-right:8px;vertical-align:middle;"></span>
               <span style="color:#374151;font-size:12px;">${esc(c.categoryName)}</span>
             </td>
             <td style="padding:8px 0;border-bottom:1px solid #f3f4f6;width:130px;">
               <div style="background:#f3f4f6;border-radius:3px;height:5px;overflow:hidden;">
-                <div style="width:${pct}%;background:${c.categoryColor};height:5px;"></div>
+                <div style="width:${pct}%;background:${color};height:5px;"></div>
               </div>
             </td>
             <td style="padding:8px 0 8px 8px;border-bottom:1px solid #f3f4f6;
@@ -122,17 +135,14 @@ export async function generateAndShareReport(periodKey: ReportPeriodKey): Promis
     : `<tr><td colspan="4" style="padding:16px 0;text-align:center;color:#9ca3af;font-size:12px;">
          No expense data for this period</td></tr>`;
 
-  // ── Transaction rows ─────────────────────────────────────────────────────
-  const sorted = [...transactions].sort(
-    (a, b) => new Date(b.transactionDate).getTime() - new Date(a.transactionDate).getTime()
-  );
-
-  const txRows = sorted.map((t) => {
+  // ── Transaction rows (already ordered descending by SQL query) ────────────
+  const includeYear = periodKey === "all_time" || periodKey === "last_3_months" || periodKey === "last_year";
+  const txRows = transactions.map((t) => {
     const color = t.type === "income" ? "#16a34a" : "#ef4444";
     const sign  = t.type === "income" ? "+" : "−";
     return `<tr>
       <td style="padding:4px 0;border-bottom:1px solid #f9fafb;font-size:11px;
-        color:#6b7280;white-space:nowrap;">${fmtTxDate(new Date(t.transactionDate))}</td>
+        color:#6b7280;white-space:nowrap;">${fmtTxDate(new Date(t.transactionDate), includeYear)}</td>
       <td style="padding:4px 8px;border-bottom:1px solid #f9fafb;font-size:11px;color:#111827;">
         ${esc(t.name)}</td>
       <td style="padding:4px 0;border-bottom:1px solid #f9fafb;font-size:11px;color:#6b7280;">

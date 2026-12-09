@@ -36,8 +36,10 @@ export const CATEGORY_KEYWORD_MAP: Record<string, string[]> = {
 
 const EXPENSE_TRIGGERS =
   /\b(spent|spend|paid|pay|bought|buy|purchased|purchase|ordered|order|debited|deducted)\b/i;
-const INCOME_TRIGGERS =
-  /\b(received|receive|got|earned|earn|credited|salary|income)\b/i;
+const INCOME_VERB_TRIGGERS =
+  /\b(received|receive|got|earned|earn|credited)\b/i;
+const INCOME_NOUN_TRIGGERS =
+  /\b(salary|income)\b/i;
 
 const WORD_MULTIPLIERS: Record<string, number> = {
   hundred: 100, thousand: 1000, k: 1000, lakh: 100_000, lac: 100_000,
@@ -74,17 +76,18 @@ const PAYMENT_PATTERNS: Array<{ re: RegExp; method: "cash" | "upi" | "credit_car
 
 // Filler words stripped when extracting the transaction name
 const FILLER =
-  /\b(upi|gpay|phonepe|paytm|google pay|cash|card|credit card|debit card|via|using|by|on|for|from|to|the|a|an|and|rupees?|rs\.?|₹)\b/gi;
+  /(?:₹|\brs\.?(?=\s|$|\d)|\b(?:upi|gpay|phonepe|paytm|google pay|cash|card|credit card|debit card|via|using|by|on|for|from|to|the|a|an|and|rupees?)\b)/gi;
 
 export function parseVoiceTranscript(transcript: string): ParsedVoice {
   const result: ParsedVoice = {};
 
   // ── Type ──────────────────────────────────────────────────────────────────
-  if (INCOME_TRIGGERS.test(transcript))       result.type = "income";
-  else if (EXPENSE_TRIGGERS.test(transcript)) result.type = "expense";
+  if (INCOME_VERB_TRIGGERS.test(transcript))    result.type = "income";
+  else if (EXPENSE_TRIGGERS.test(transcript))   result.type = "expense";
+  else if (INCOME_NOUN_TRIGGERS.test(transcript)) result.type = "income";
 
   // ── Amount — handles "500", "1,500", "5k", "1.5 lakh" ────────────────────
-  const amtMatch = transcript.match(/(\d[\d,]*(?:\.\d+)?)\s*(lakh|lac|thousand|hundred|k)?/i);
+  const amtMatch = transcript.match(/(\d[\d,]*(?:\.\d+)?)\s*(?:(lakh|lac|thousand|hundred|k)\b)?/i);
   if (amtMatch) {
     let val = parseFloat(amtMatch[1].replace(/,/g, ""));
     const mul = amtMatch[2]?.toLowerCase();
@@ -108,12 +111,12 @@ export function parseVoiceTranscript(transcript: string): ParsedVoice {
   }
 
   // ── Name: strip all recognised tokens, clean up remainder ────────────────
-  const EXPLICIT_CAT_NAME = /\bcategory\s+(\w+(?:\s+\w+)?)\b/i;
   const name = transcript
-    .replace(EXPLICIT_CAT_NAME, "")
-    .replace(EXPENSE_TRIGGERS, "")
-    .replace(INCOME_TRIGGERS, "")
-    .replace(/(\d[\d,]*(?:\.\d+)?)\s*(lakh|lac|thousand|hundred|k|rupees?|rs\.?|₹)?/gi, "")
+    .replace(new RegExp(EXPLICIT_CAT.source, "gi"), "")
+    .replace(new RegExp(EXPENSE_TRIGGERS.source, "gi"), "")
+    .replace(new RegExp(INCOME_VERB_TRIGGERS.source, "gi"), "")
+    .replace(new RegExp(INCOME_NOUN_TRIGGERS.source, "gi"), "")
+    .replace(/(\d[\d,]*(?:\.\d+)?)\s*(?:(lakh|lac|thousand|hundred|k)\b|rupees?\b|rs\.?(?=\s|$|\d)|₹)?/gi, "")
     .replace(FILLER, "")
     .replace(/\s+/g, " ")
     .trim();

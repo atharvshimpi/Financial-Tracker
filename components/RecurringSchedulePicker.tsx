@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { View, Text, TouchableOpacity, Modal, TouchableWithoutFeedback } from "react-native";
 import { useColorScheme } from "nativewind";
+import { parseLocalDateStr, toLocalDateStr, type RecurringFrequency } from "@/lib/dates";
 
-export type RecurringFrequency = "daily" | "weekly" | "monthly" | "yearly";
+export type { RecurringFrequency };
 
 const FREQUENCIES: { key: RecurringFrequency; label: string }[] = [
   { key: "daily",   label: "Daily"   },
@@ -30,12 +31,11 @@ function sameDay(a: Date, b: Date) {
 }
 
 export function strToDate(s: string): Date {
-  const [y, m, d] = s.split("-").map(Number);
-  return new Date(y, m - 1, d);
+  return parseLocalDateStr(s);
 }
 
 export function dateToStr(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return toLocalDateStr(d);
 }
 
 function formatDisplay(d: Date): string {
@@ -122,7 +122,7 @@ export function RecurringSchedulePicker({ frequency, nextDue, onFrequencyChange,
       </View>
 
       {/* Calendar modal */}
-      <Modal visible={open} transparent animationType="fade">
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <TouchableWithoutFeedback onPress={() => setOpen(false)}>
           <View className="flex-1 bg-black/50 items-center justify-center px-4">
             <TouchableWithoutFeedback>

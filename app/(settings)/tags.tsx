@@ -119,6 +119,10 @@ export default function TagsScreen() {
   async function handleSave() {
     const name = newName.trim();
     if (!name) return;
+    if (tags.some((t) => t.id !== editingTag?.id && t.name.toLowerCase() === name.toLowerCase())) {
+      Alert.alert("Tag exists", "A tag with this name already exists.");
+      return;
+    }
     setSaving(true);
     try {
       if (editingTag) {
@@ -127,22 +131,26 @@ export default function TagsScreen() {
           prev.map((t) => (t.id === editingTag.id ? { ...t, name, color: newColor } : t))
         );
       } else {
-        if (tags.some((t) => t.name.toLowerCase() === name.toLowerCase())) {
-          Alert.alert("Tag exists", "A tag with this name already exists.");
-          return;
-        }
         const created = await insertTag({ name, color: newColor });
         setTags((prev) => [...prev, created]);
       }
       closeModal();
+    } catch (e) {
+      Alert.alert("Error", "Could not save tag. Please try again.");
+      console.error(e);
     } finally {
       setSaving(false);
     }
   }
 
   async function handleDelete(tag: Tag) {
-    await deleteTag(tag.id);
-    setTags((prev) => prev.filter((t) => t.id !== tag.id));
+    try {
+      await deleteTag(tag.id);
+      setTags((prev) => prev.filter((t) => t.id !== tag.id));
+    } catch (e) {
+      Alert.alert("Error", "Could not delete tag. Please try again.");
+      console.error(e);
+    }
   }
 
   return (
@@ -179,7 +187,7 @@ export default function TagsScreen() {
       </TouchableOpacity>
 
       {/* Add / Edit modal */}
-      <Modal visible={modalVisible} transparent animationType="slide">
+      <Modal visible={modalVisible} transparent animationType="slide" onRequestClose={closeModal}>
         <TouchableWithoutFeedback onPress={closeModal}>
           <View className="flex-1 bg-black/40 justify-end">
             <TouchableWithoutFeedback>

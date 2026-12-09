@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import * as SecureStore from "expo-secure-store";
+import { toLocalDateStr } from "@/lib/dates";
 
 const CYCLE_START_KEY = "ft_cycle_start";
 const CYCLE_END_KEY   = "ft_cycle_end";
@@ -41,7 +42,7 @@ export const useCycleStore = create<CycleStore>((set) => ({
   },
 
   startCycleToday: async () => {
-    const today = new Date().toISOString().split("T")[0];
+    const today = toLocalDateStr(new Date());
     await SecureStore.setItemAsync(CYCLE_START_KEY, today);
     await SecureStore.deleteItemAsync(CYCLE_END_KEY);
     set({ cycleStart: today, cycleEnd: null });

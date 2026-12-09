@@ -9,9 +9,16 @@ import { useForm, Controller, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 import { transactionSchema, type TransactionFormValues } from "@/lib/validations";
-import { insertTransaction, getCategories } from "@/db/queries";
+import {
+  insertTransaction,
+  getCategories,
+  advanceRecurringNextDue,
+  deleteAppNotification,
+} from "@/db/queries";
 import { scheduleRecurringNotification } from "@/lib/notifications";
-import { useEditStore } from "@/stores/edit-store";
+import { addFrequency, toLocalDateStr } from "@/lib/dates";
+import { useEditStore, type RecurringLogSource } from "@/stores/edit-store";
+import { useNotificationsStore } from "@/stores/notifications-store";
 import type { Category } from "@/db/schema";
 import { useVoiceInput } from "@/hooks/use-voice-input";
 import { parseVoiceTranscript, CATEGORY_KEYWORD_MAP } from "@/lib/voiceParser";
@@ -22,21 +29,23 @@ import { DateField } from "@/components/DateField";
 import { CategoryPicker } from "@/components/CategoryPicker";
 import { PaymentPicker } from "@/components/PaymentPicker";
 import { TagSelector } from "@/components/TagSelector";
-import { RecurringSchedulePicker, dateToStr } from "@/components/RecurringSchedulePicker";
+import { RecurringSchedulePicker } from "@/components/RecurringSchedulePicker";
 
-const DEFAULT_VALUES: TransactionFormValues = {
-  name: "",
-  amount: "",
-  type: "expense",
-  categoryId: undefined as unknown as number,
-  paymentMethod: "upi",
-  tagIds: [],
-  notes: "",
-  transactionDate: new Date(),
-  isRecurring: false,
-  recurringFrequency: undefined,
-  recurringNextDue: undefined,
-};
+function getDefaultValues(): TransactionFormValues {
+  return {
+    name: "",
+    amount: "",
+    type: "expense",
+    categoryId: undefined,
+    paymentMethod: "upi",
+    tagIds: [],
+    notes: "",
+    transactionDate: new Date(),
+    isRecurring: false,
+    recurringFrequency: undefined,
+    recurringNextDue: undefined,
+  };
+}
 
 export default function AddTransactionScreen() {
   const [saving, setSaving] = useState(false);
@@ -44,6 +53,7 @@ export default function AddTransactionScreen() {
   const [lastTranscript, setLastTranscript] = useState("");
   const [focusKey, setFocusKey] = useState(0);
   const scrollRef = useRef<ScrollView>(null);
+  const recurringSourceRef = useRef<RecurringLogSource | null>(null);
 
   const {
     control,
@@ -51,12 +61,13 @@ export default function AddTransactionScreen() {
     reset,
     watch,
     setValue,
+    getValues,
     formState: { errors },
   } = useForm<TransactionFormValues>({
     // Cast needed: our form type allows categoryId=undefined before selection
     // while the Zod schema enforces it must be a number on submit.
     resolver: zodResolver(transactionSchema) as Resolver<TransactionFormValues>,
-    defaultValues: DEFAULT_VALUES,
+    defaultValues: getDefaultValues(),
   });
 
   const type = watch("type");
@@ -67,16 +78,15 @@ export default function AddTransactionScreen() {
   useEffect(() => {
     if (isRecurring && !recurringFrequency) {
       setValue("recurringFrequency", "monthly");
-      const d = new Date();
-      d.setMonth(d.getMonth() + 1);
-      setValue("recurringNextDue", dateToStr(d));
+      setValue("recurringNextDue", toLocalDateStr(addFrequency(new Date(), "monthly")));
     }
-  }, [isRecurring]);
+  }, [isRecurring, recurringFrequency, setValue]);
 
   useFocusEffect(useCallback(() => {
     getCategories().then(setCategories);
     setFocusKey((k) => k + 1);
-    const tmpl = useEditStore.getState().template;
+    const editState = useEditStore.getState();
+    const tmpl = editState.template;
     if (tmpl) {
       reset({
         type: tmpl.type,
@@ -91,7 +101,9 @@ export default function AddTransactionScreen() {
         recurringFrequency: tmpl.recurringFrequency ?? undefined,
         recurringNextDue: tmpl.recurringNextDue ?? undefined,
       });
-      useEditStore.getState().setTemplate(null);
+      recurringSourceRef.current = editState.recurringSource;
+      editState.setTemplate(null);
+      editState.setRecurringSource(null);
     } else {
       scrollRef.current?.scrollTo({ y: 0, animated: false });
     }
@@ -103,23 +115,24 @@ export default function AddTransactionScreen() {
 
     if (parsed.type) {
       setValue("type", parsed.type);
-      setValue("categoryId", undefined as unknown as number);
+      setValue("categoryId", undefined);
     }
     if (parsed.amount)        setValue("amount", parsed.amount);
     if (parsed.name)          setValue("name", parsed.name);
     if (parsed.paymentMethod) setValue("paymentMethod", parsed.paymentMethod);
 
     if (parsed.categoryKeyword) {
+      const effectiveType = parsed.type ?? getValues("type");
       const fragments = CATEGORY_KEYWORD_MAP[parsed.categoryKeyword] ?? [];
       const word = parsed.categoryKeyword.toLowerCase();
       const matched = categories.find((cat) => {
-        if (parsed.type && cat.type !== parsed.type) return false;
+        if (cat.type !== effectiveType) return false;
         if (fragments.length > 0) return fragments.some((f) => cat.name.toLowerCase().includes(f));
         return cat.name.toLowerCase().includes(word);
       });
       if (matched) setValue("categoryId", matched.id);
     }
-  }, [categories, setValue]);
+  }, [categories, setValue, getValues]);
 
   const { voiceState, startListening, stopListening } = useVoiceInput(handleVoiceResult);
 
@@ -150,7 +163,23 @@ export default function AddTransactionScreen() {
         await scheduleRecurringNotification(tx.id, data.name.trim(), parseFloat(data.amount), data.recurringFrequency, data.recurringNextDue);
       }
 
-      reset(DEFAULT_VALUES);
+      if (recurringSourceRef.current) {
+        const src = recurringSourceRef.current;
+        recurringSourceRef.current = null;
+        if (src.frequency) {
+          const newNextDue = await advanceRecurringNextDue(src.recurringTransactionId, src.frequency);
+          if (newNextDue) {
+            await scheduleRecurringNotification(src.recurringTransactionId, src.name, src.amount, src.frequency, newNextDue);
+          }
+        }
+        if (src.notificationId !== undefined) {
+          await deleteAppNotification(src.notificationId);
+          await useNotificationsStore.getState().refreshUnreadCount();
+        }
+      }
+
+      reset(getDefaultValues());
+      setLastTranscript("");
       router.navigate("/(tabs)/transactions");
     } catch (e) {
       Alert.alert("Error", "Could not save transaction. Please try again.");
@@ -202,7 +231,7 @@ export default function AddTransactionScreen() {
                   }
                 />
               </TouchableOpacity>
-              <TouchableOpacity onPress={() => { reset(DEFAULT_VALUES); setLastTranscript(""); }}>
+              <TouchableOpacity onPress={() => { reset(getDefaultValues()); setLastTranscript(""); recurringSourceRef.current = null; }}>
                 <Text className="text-gray-400 dark:text-gray-500 text-sm" style={{ lineHeight: 20, paddingRight: 2 }}>Clear</Text>
               </TouchableOpacity>
             </View>
