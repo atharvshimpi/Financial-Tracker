@@ -2,7 +2,7 @@
   "expo": {
     "name": "Financial Tracker",
     "slug": "Financial-Tracker",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "financialtracker",
@@ -16,6 +16,7 @@
       }
     },
     "android": {
+      "versionCode": 10,
       "adaptiveIcon": {
         "backgroundColor": "#15803d",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
