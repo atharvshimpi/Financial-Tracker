@@ -4,13 +4,53 @@ import * as Updates from "expo-updates";
 const DEFAULT_RELEASE_REPO = "atharvshimpi/Financial-Tracker";
 const CHECK_TIMEOUT_MS = 8_000;
 
-function getLatestReleaseUrl(): string | null {
+function getConfiguredRepo(): string {
   const configured = Constants.expoConfig?.extra?.releaseRepo;
-  const repo =
-    typeof configured === "string" && /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(configured.trim())
-      ? configured.trim()
-      : DEFAULT_RELEASE_REPO;
-  return `https://api.github.com/repos/${repo}/releases/latest`;
+  return typeof configured === "string" &&
+    /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(configured.trim())
+    ? configured.trim()
+    : DEFAULT_RELEASE_REPO;
+}
+
+function getLatestReleaseUrl(): string {
+  return `https://api.github.com/repos/${getConfiguredRepo()}/releases/latest`;
+}
+
+export function getReleasesPageUrl(): string {
+  return `https://github.com/${getConfiguredRepo()}/releases`;
+}
+
+export type AppBuildInfo = {
+  appName: string;
+  version: string;
+  buildNumber: string | null;
+  runtimeVersion: string;
+  channel: string | null;
+  updateSource: "ota" | "embedded" | "dev";
+  updateIdShort: string | null;
+  updatedAt: Date | null;
+};
+
+export function getAppBuildInfo(): AppBuildInfo {
+  const version = Constants.expoConfig?.version ?? "1.0.0";
+  const versionCode = Constants.expoConfig?.android?.versionCode;
+  const updateSource: AppBuildInfo["updateSource"] =
+    __DEV__ || !Updates.isEnabled
+      ? "dev"
+      : Updates.isEmbeddedLaunch
+        ? "embedded"
+        : "ota";
+
+  return {
+    appName: Constants.expoConfig?.name ?? "Financial Tracker",
+    version,
+    buildNumber: versionCode != null ? String(versionCode) : null,
+    runtimeVersion: Updates.runtimeVersion ?? version,
+    channel: Updates.channel ?? null,
+    updateSource,
+    updateIdShort: Updates.updateId ? Updates.updateId.slice(0, 8) : null,
+    updatedAt: Updates.createdAt ?? null,
+  };
 }
 
 export type AppUpdateInfo =

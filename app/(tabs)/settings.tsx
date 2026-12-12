@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { View, Text, TouchableOpacity, ScrollView, Alert, Switch, Modal, TouchableWithoutFeedback } from "react-native";
 import DateTimePicker, { type DateTimePickerEvent } from "@react-native-community/datetimepicker";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -13,6 +13,8 @@ import { toLocalDateStr } from "@/lib/dates";
 import { getFilteredTransactions, type TransactionWithMeta } from "@/db/queries";
 import { importCsv, validateCsvHeaders } from "@/lib/csvImport";
 import { generateAndShareReport, REPORT_PERIODS, type ReportPeriodKey } from "@/lib/reportGenerator";
+import { getAppBuildInfo } from "@/lib/appUpdater";
+import { AboutSheet } from "@/components/AboutSheet";
 import {
   loadReminderSettings, saveReminderSettings,
   requestNotificationPermission, scheduleReminder, cancelReminder,
@@ -132,6 +134,9 @@ export default function SettingsScreen() {
   const [showTimePicker, setShowTimePicker] = useState(false);
   const [timePickerDate, setTimePickerDate] = useState(new Date());
   const reminderBusyRef = useRef(false);
+  const appInfo = useMemo(() => getAppBuildInfo(), []);
+  const [showAbout, setShowAbout] = useState(false);
+  const aboutSubtitle = `Version ${appInfo.version}${appInfo.buildNumber ? ` (${appInfo.buildNumber})` : ""}${appInfo.updateSource === "ota" ? " · OTA" : ""}`;
 
   useEffect(() => { loadReminderSettings().then(setReminder); }, []);
 
@@ -716,6 +721,24 @@ export default function SettingsScreen() {
             </Text>
           </View>
         </TouchableOpacity>
+
+        {/* About */}
+        <TouchableOpacity
+          className="bg-white dark:bg-gray-900 rounded-2xl p-4 flex-row items-center gap-3 border border-gray-100 dark:border-gray-800"
+          onPress={() => setShowAbout(true)}
+          activeOpacity={0.7}
+        >
+          <View className="w-10 h-10 rounded-full items-center justify-center bg-gray-100 dark:bg-gray-800">
+            <Ionicons name="information-circle-outline" size={20} color="#64748b" />
+          </View>
+          <View className="flex-1">
+            <Text className="text-gray-800 dark:text-gray-200 font-semibold">About</Text>
+            <Text className="text-gray-500 dark:text-gray-400 text-xs mt-0.5">
+              {aboutSubtitle}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color="#9ca3af" />
+        </TouchableOpacity>
       </ScrollView>
 
       {/* Period picker modal */}
@@ -752,6 +775,8 @@ export default function SettingsScreen() {
           </View>
         </TouchableWithoutFeedback>
       </Modal>
+
+      <AboutSheet visible={showAbout} info={appInfo} onClose={() => setShowAbout(false)} />
     </SafeAreaView>
   );
 }
