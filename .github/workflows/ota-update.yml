@@ -61,4 +61,4 @@ jobs:
           UPDATE_MESSAGE: ${{ inputs.message || github.event.head_commit.message }}
         run: |
           MSG="${UPDATE_MESSAGE%%$'\n'*}"
-          eas update --branch production --non-interactive --message "${MSG:-Update}"
+          eas update --branch production --platform android --non-interactive --message "${MSG:-Update}"

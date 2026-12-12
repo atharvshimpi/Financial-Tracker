@@ -27,7 +27,8 @@ There is no test suite/framework configured in this repo (no jest/vitest, no `te
   ```
   This writes SQL into `drizzle/` and updates `drizzle/migrations.js` (the bundled migration list imported by the app). Migrations run automatically on app startup via `useMigrations` in `app/_layout.tsx` — there is no separate "migrate" command to run manually.
 - `drizzle.config.ts` uses `dialect: "sqlite"`, `driver: "expo"`.
-- Beyond the generated migrations, `db/seed.ts` performs idempotent startup fixups that run every launch (seeding default categories, icon migrations, schema patches for `recurring_*` columns and the `app_notifications` table via `ALTER TABLE`/`CREATE TABLE IF NOT EXISTS`). When adding a column outside of a fresh migration, follow this pattern (try/catch `ALTER TABLE`, ignore "already exists") rather than assuming a clean migration history on installed devices.
+- `db/index.ts` enables `PRAGMA foreign_keys = ON` on the shared SQLite handle so `ON DELETE CASCADE` and FK constraints are enforced.
+- Beyond the generated migrations, `db/seed.ts#runDatabaseBootstrap()` runs incremental one-time setup gated by `PRAGMA user_version` (`CURRENT_BOOTSTRAP_VERSION = 2`: v1 seeds default categories, migrates legacy emoji icons without overwriting user icons, patches `recurring_*` columns and `app_notifications`, and cleans orphan rows; v2 deduplicates notifications and creates SQLite indexes). Do **not** bump `0001`'s `when` timestamp in `drizzle/meta/_journal.json` (it predates `0000`, and bumping it would crash existing devices with duplicate column errors); add future incremental schema/index fixups by bumping `CURRENT_BOOTSTRAP_VERSION` in `db/seed.ts`.
 
 ## Architecture
 
@@ -51,6 +52,14 @@ There is no test suite/framework configured in this repo (no jest/vitest, no `te
 
 **Native config plugins**: `plugins/withAbiFilters.js` restricts Android ABIs to `arm64-v8a`/`armeabi-v7a`; `plugins/withFlagSecure.js` sets `FLAG_SECURE` (blocks screenshots/recents-preview) since this is a finance app. Both are registered in `app.json`'s `expo.plugins`.
 
-**Other libs** (`lib/`): `csvImport.ts` (bulk transaction import), `reportGenerator.ts` (PDF export via `expo-print`/`expo-sharing`), `voiceParser.ts` + `hooks/use-voice-input.ts` (parses spoken input into a transaction via `expo-speech-recognition`).
+**Other libs** (`lib/`): `dates.ts` (shared local date/period helpers), `appUpdater.ts` (combined GitHub Releases + EAS OTA update checker), `csvImport.ts` (atomic bulk transaction import supporting 9- and 11-column CSVs), `reportGenerator.ts` (PDF export via `expo-print`/`expo-sharing`), `voiceParser.ts` + `hooks/use-voice-input.ts` (parses spoken input into a transaction via `expo-speech-recognition`).
 
 **Path alias**: `@/*` maps to the repo root (see `tsconfig.json`), e.g. `import { db } from "@/db"`.
+
+## Releases & CI/CD
+
+- **Target platform**: Android-only for now; `EXPO_TOKEN` is configured in GitHub Actions repository secrets.
+- **OTA updates (`.github/workflows/ota-update.yml`)**: Runs `tsc --noEmit` + `eslint .` and publishes JS/TS updates to the `production` branch via `eas update` on push to `main` (and `workflow_dispatch`). Works even while the repo is private. Uses `runtimeVersion: { policy: "appVersion" }` in `app.json`.
+- **Native APK releases (`.github/workflows/android-release.yml`)**: Triggered by `v*` tags (or manual `workflow_dispatch`); builds `financial-tracker.apk` on `ubuntu-latest` via `eas build --platform android --profile production --local` (using Expo's managed signing keystore), uploads a 14-day workflow artifact, and creates a GitHub Release when triggered by a `v*` tag.
+- **Important version-bump rule for `android-release.yml`**: `eas.json` sets `"appVersionSource": "remote"` with `"autoIncrement": true`, which does **not** auto-increment `app.json` during `eas build --local`. Before tagging a new native release (`vX.Y.Z`), always bump `expo.version` (and `expo.android.versionCode` if needed) in `app.json`.
+- **Private repo & native APK popup (`lib/appUpdater.ts`)**: Unauthenticated GitHub Releases API checks return `404` while the repo is private (silently ignored, falling through to EAS OTA). Either making the repo public or setting `expo.extra.releaseRepo` in `app.json` to a public releases-only repo enables automatic native APK update popups.
