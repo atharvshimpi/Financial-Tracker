@@ -5,7 +5,7 @@ import { categories } from "./schema";
 // Note: drizzle/meta/_journal.json entry 0001 has an older `when` timestamp than 0000,
 // so existing devices rely on ensureRecurringSchema() rather than bumping 0001's timestamp
 // (which would trigger "duplicate column name: recurring_frequency" crashes on upgrade).
-const CURRENT_BOOTSTRAP_VERSION = 2;
+const CURRENT_BOOTSTRAP_VERSION = 3;
 
 const IONICON_NAME_RE = /^[a-z0-9-]+$/;
 
@@ -75,6 +75,7 @@ export async function ensureRecurringSchema() {
     body TEXT NOT NULL,
     due_date TEXT NOT NULL,
     is_read INTEGER NOT NULL DEFAULT 0,
+    is_dismissed INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL DEFAULT (unixepoch()),
     FOREIGN KEY (recurring_transaction_id) REFERENCES transactions(id) ON DELETE CASCADE
   )`);
@@ -181,6 +182,16 @@ export async function ensureIndexes() {
   `);
 }
 
+// Adds is_dismissed to app_notifications on existing devices so cleared reminders
+// are not recreated by checkAndCreateDueNotifications().
+export async function ensureNotificationDismissedColumn() {
+  const cols = sqlite.getAllSync<{ name: string }>("PRAGMA table_info(app_notifications);");
+  const colNames = new Set(cols.map((c) => c.name));
+  if (!colNames.has("is_dismissed")) {
+    await db.run(sql`ALTER TABLE app_notifications ADD COLUMN is_dismissed INTEGER NOT NULL DEFAULT 0`);
+  }
+}
+
 // Runs incremental startup seeding, schema fixups, orphan cleanup, and index creation
 // gated by SQLite user_version.
 export async function runDatabaseBootstrap() {
@@ -198,6 +209,10 @@ export async function runDatabaseBootstrap() {
 
   if (currentVersion < 2) {
     await ensureIndexes();
+  }
+
+  if (currentVersion < 3) {
+    await ensureNotificationDismissedColumn();
   }
 
   sqlite.execSync(`PRAGMA user_version = ${CURRENT_BOOTSTRAP_VERSION};`);

@@ -1,15 +1,16 @@
 import { memo, useCallback, useState, useEffect, useRef } from "react";
 import {
   View, Text, TouchableOpacity, FlatList, Modal,
-  TouchableWithoutFeedback, Alert,
+  Pressable, Alert,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColorScheme } from "nativewind";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import ReanimatedSwipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import {
-  getAppNotifications, deleteAppNotification, markAllNotificationsRead,
+  getAppNotifications, dismissAppNotification, dismissAllAppNotifications, markAllNotificationsRead,
   type NotificationWithTransaction, type TransactionWithMeta,
 } from "@/db/queries";
 import { useEditStore } from "@/stores/edit-store";
@@ -21,20 +22,17 @@ const ItemSeparator = () => <View style={{ height: 8 }} />;
 const NotifRow = memo(function NotifRow({
   notif,
   onLogNow,
-  onDelete,
+  onDismiss,
 }: {
   notif: NotificationWithTransaction;
   onLogNow: (n: NotificationWithTransaction) => void;
-  onDelete: (id: number) => void;
+  onDismiss: (id: number) => void;
 }) {
   const swipeRef = useRef<SwipeableMethods>(null);
 
-  function confirmDelete() {
+  function handleDismiss() {
     swipeRef.current?.close();
-    Alert.alert("Remove Reminder", "Remove this notification?", [
-      { text: "Cancel", style: "cancel" },
-      { text: "Remove", style: "destructive", onPress: () => onDelete(notif.id) },
-    ]);
+    onDismiss(notif.id);
   }
 
   return (
@@ -43,7 +41,7 @@ const NotifRow = memo(function NotifRow({
       friction={2}
       rightThreshold={40}
       renderRightActions={(_, drag) => (
-        <SwipeAction drag={drag} onPress={confirmDelete} />
+        <SwipeAction drag={drag} onPress={handleDismiss} />
       )}
     >
       <View className={`bg-white dark:bg-gray-900 rounded-2xl px-4 py-3 gap-2 border ${
@@ -58,9 +56,20 @@ const NotifRow = memo(function NotifRow({
               {notif.body}
             </Text>
           </View>
-          {!notif.isRead && (
-            <View className="w-2 h-2 rounded-full bg-brand-500 mt-1 flex-shrink-0" />
-          )}
+          <View className="flex-row items-center gap-2 flex-shrink-0">
+            {!notif.isRead && (
+              <View className="w-2 h-2 rounded-full bg-brand-500" />
+            )}
+            <TouchableOpacity
+              onPress={handleDismiss}
+              hitSlop={10}
+              activeOpacity={0.6}
+              accessibilityLabel="Dismiss notification"
+              className="w-7 h-7 rounded-full items-center justify-center bg-gray-100 dark:bg-gray-800"
+            >
+              <Ionicons name="close" size={14} color="#9ca3af" />
+            </TouchableOpacity>
+          </View>
         </View>
         <View className="flex-row items-center justify-between">
           <View className="bg-gray-100 dark:bg-gray-800 px-2 py-0.5 rounded-full">
@@ -145,73 +154,109 @@ export function NotificationsSheet({ visible, onClose }: Props) {
     router.navigate("/(tabs)/add");
   }, [setTemplate, setRecurringSource, onClose]);
 
-  const handleDelete = useCallback(async (id: number) => {
-    await deleteAppNotification(id);
-    setNotifications((prev) => prev.filter((n) => n.id !== id));
-    await refreshUnreadCount();
+  const handleDismiss = useCallback(async (id: number) => {
+    try {
+      await dismissAppNotification(id);
+      setNotifications((prev) => prev.filter((n) => n.id !== id));
+      await refreshUnreadCount();
+    } catch {
+      Alert.alert("Error", "Could not clear notification. Please try again.");
+    }
   }, [refreshUnreadCount]);
+
+  const handleClearAll = useCallback(() => {
+    if (notifications.length === 0) return;
+    Alert.alert(
+      "Clear All Notifications",
+      "Dismiss all current reminders? Your recurring schedules won't be affected.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Clear All",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await dismissAllAppNotifications();
+              setNotifications([]);
+              await refreshUnreadCount();
+            } catch {
+              Alert.alert("Error", "Could not clear notifications. Please try again.");
+            }
+          },
+        },
+      ]
+    );
+  }, [notifications.length, refreshUnreadCount]);
 
   const renderItem = useCallback(({ item }: { item: NotificationWithTransaction }) => (
     <NotifRow
       notif={item}
       onLogNow={handleLogNow}
-      onDelete={handleDelete}
+      onDismiss={handleDismiss}
     />
-  ), [handleLogNow, handleDelete]);
+  ), [handleLogNow, handleDismiss]);
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <TouchableWithoutFeedback onPress={onClose}>
+      <GestureHandlerRootView style={{ flex: 1 }}>
         <View className="flex-1 bg-black/40 justify-end">
-          <TouchableWithoutFeedback>
-            <View
-              className="rounded-t-3xl"
-              style={{
-                backgroundColor: isDark ? "#111827" : "#ffffff",
-                maxHeight: "75%",
-                paddingBottom: Math.max(insets.bottom, 16),
-              }}
-            >
-              {/* Handle */}
-              <View className="items-center pt-3 pb-1">
-                <View className="w-10 h-1 rounded-full bg-gray-200 dark:bg-gray-700" />
-              </View>
+          <Pressable className="flex-1" onPress={onClose} />
+          <View
+            className="rounded-t-3xl"
+            style={{
+              backgroundColor: isDark ? "#111827" : "#ffffff",
+              maxHeight: "75%",
+              paddingBottom: Math.max(insets.bottom, 16),
+            }}
+          >
+            {/* Handle */}
+            <View className="items-center pt-3 pb-1">
+              <View className="w-10 h-1 rounded-full bg-gray-200 dark:bg-gray-700" />
+            </View>
 
-              {/* Header */}
-              <View className="flex-row items-center justify-between px-4 py-3 border-b border-gray-100 dark:border-gray-800">
-                <Text className="text-gray-900 dark:text-gray-100 text-base font-semibold">
-                  Notifications{notifications.length > 0 ? ` (${notifications.length})` : ""}
-                </Text>
+            {/* Header */}
+            <View className="flex-row items-center justify-between px-4 py-3 border-b border-gray-100 dark:border-gray-800">
+              <Text className="text-gray-900 dark:text-gray-100 text-base font-semibold">
+                Notifications{notifications.length > 0 ? ` (${notifications.length})` : ""}
+              </Text>
+              <View className="flex-row items-center gap-3">
+                {notifications.length > 0 && (
+                  <TouchableOpacity onPress={handleClearAll} hitSlop={8} activeOpacity={0.7}>
+                    <Text className="text-red-500 dark:text-red-400 text-xs font-semibold">
+                      Clear all
+                    </Text>
+                  </TouchableOpacity>
+                )}
                 <TouchableOpacity onPress={onClose} hitSlop={8}>
                   <Ionicons name="close" size={20} color="#9ca3af" />
                 </TouchableOpacity>
               </View>
-
-              {/* List */}
-              {notifications.length === 0 ? (
-                <View className="items-center py-16 gap-3">
-                  <View className="w-16 h-16 rounded-full bg-gray-100 dark:bg-gray-800 items-center justify-center">
-                    <Ionicons name="notifications-off-outline" size={30} color="#9ca3af" />
-                  </View>
-                  <Text className="text-gray-500 dark:text-gray-400 font-medium">All caught up</Text>
-                  <Text className="text-gray-400 dark:text-gray-500 text-sm text-center px-8">
-                    Recurring transaction reminders will appear here
-                  </Text>
-                </View>
-              ) : (
-                <FlatList
-                  data={notifications}
-                  keyExtractor={(item) => item.id.toString()}
-                  contentContainerStyle={{ padding: 16 }}
-                  ItemSeparatorComponent={ItemSeparator}
-                  showsVerticalScrollIndicator={false}
-                  renderItem={renderItem}
-                />
-              )}
             </View>
-          </TouchableWithoutFeedback>
+
+            {/* List */}
+            {notifications.length === 0 ? (
+              <View className="items-center py-16 gap-3">
+                <View className="w-16 h-16 rounded-full bg-gray-100 dark:bg-gray-800 items-center justify-center">
+                  <Ionicons name="notifications-off-outline" size={30} color="#9ca3af" />
+                </View>
+                <Text className="text-gray-500 dark:text-gray-400 font-medium">All caught up</Text>
+                <Text className="text-gray-400 dark:text-gray-500 text-sm text-center px-8">
+                  Recurring transaction reminders will appear here
+                </Text>
+              </View>
+            ) : (
+              <FlatList
+                data={notifications}
+                keyExtractor={(item) => item.id.toString()}
+                contentContainerStyle={{ padding: 16 }}
+                ItemSeparatorComponent={ItemSeparator}
+                showsVerticalScrollIndicator={false}
+                renderItem={renderItem}
+              />
+            )}
+          </View>
         </View>
-      </TouchableWithoutFeedback>
+      </GestureHandlerRootView>
     </Modal>
   );
 }

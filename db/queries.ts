@@ -393,6 +393,7 @@ export async function getAppNotifications(): Promise<NotificationWithTransaction
       body: appNotifications.body,
       dueDate: appNotifications.dueDate,
       isRead: appNotifications.isRead,
+      isDismissed: appNotifications.isDismissed,
       createdAt: appNotifications.createdAt,
       transactionName: transactions.name,
       transactionAmount: transactions.amount,
@@ -404,6 +405,7 @@ export async function getAppNotifications(): Promise<NotificationWithTransaction
     })
     .from(appNotifications)
     .innerJoin(transactions, eq(appNotifications.recurringTransactionId, transactions.id))
+    .where(eq(appNotifications.isDismissed, false))
     .orderBy(desc(appNotifications.createdAt));
 
   if (rows.length === 0) return [];
@@ -426,11 +428,25 @@ export async function deleteAppNotification(id: number) {
   await db.delete(appNotifications).where(eq(appNotifications.id, id));
 }
 
+export async function dismissAppNotification(id: number) {
+  await db
+    .update(appNotifications)
+    .set({ isDismissed: true, isRead: true })
+    .where(eq(appNotifications.id, id));
+}
+
+export async function dismissAllAppNotifications() {
+  await db
+    .update(appNotifications)
+    .set({ isDismissed: true, isRead: true })
+    .where(eq(appNotifications.isDismissed, false));
+}
+
 export async function getUnreadNotificationCount(): Promise<number> {
   const [row] = await db
     .select({ count: sql<number>`count(*)` })
     .from(appNotifications)
-    .where(eq(appNotifications.isRead, false));
+    .where(and(eq(appNotifications.isRead, false), eq(appNotifications.isDismissed, false)));
   return Number(row.count);
 }
 

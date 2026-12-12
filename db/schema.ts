@@ -70,6 +70,7 @@ export const appNotifications = sqliteTable(
     body:     text("body").notNull(),
     dueDate:  text("due_date").notNull(),   // "YYYY-MM-DD" — used to prevent duplicate entries
     isRead:   integer("is_read", { mode: "boolean" }).notNull().default(false),
+    isDismissed: integer("is_dismissed", { mode: "boolean" }).notNull().default(false),
     createdAt: integer("created_at", { mode: "timestamp" })
       .notNull()
       .default(sql`(unixepoch())`),
