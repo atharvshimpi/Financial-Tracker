@@ -50,7 +50,7 @@ There is no test suite/framework configured in this repo (no jest/vitest, no `te
 
 **Styling**: NativeWind (Tailwind for React Native) — `global.css` + `tailwind.config.js`, classes applied via `className` on RN components. Dark mode is driven by `useColorScheme` from `nativewind`, toggled/persisted through `lib/theme.ts`.
 
-**Native config plugins**: `plugins/withAbiFilters.js` restricts Android ABIs to `arm64-v8a`/`armeabi-v7a`; `plugins/withFlagSecure.js` sets `FLAG_SECURE` (blocks screenshots/recents-preview) since this is a finance app. Both are registered in `app.json`'s `expo.plugins`.
+**Native config plugins**: `plugins/withAbiFilters.js` restricts Android ABIs to `arm64-v8a`/`armeabi-v7a`; `plugins/withFlagSecure.js` sets `FLAG_SECURE` (blocks screenshots/recents-preview) since this is a finance app; `plugins/withGradleJvmArgs.js` raises Gradle heap/Metaspace in `android/gradle.properties` to prevent CI `OutOfMemoryError: Metaspace`. All three are registered in `app.json`'s `expo.plugins`.
 
 **Other libs** (`lib/`): `dates.ts` (shared local date/period helpers), `appUpdater.ts` (combined GitHub Releases + EAS OTA update checker), `csvImport.ts` (atomic bulk transaction import supporting 9- and 11-column CSVs), `reportGenerator.ts` (PDF export via `expo-print`/`expo-sharing`), `voiceParser.ts` + `hooks/use-voice-input.ts` (parses spoken input into a transaction via `expo-speech-recognition`).
 

@@ -69,7 +69,8 @@
         {
           "android": {
             "enableProguardInReleaseBuilds": true,
-            "enableShrinkResourcesInReleaseBuilds": true
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "buildArchs": ["arm64-v8a", "armeabi-v7a"]
           }
         }
       ],
@@ -79,7 +80,8 @@
           "abis": ["arm64-v8a", "armeabi-v7a"]
         }
       ],
-      "./plugins/withFlagSecure"
+      "./plugins/withFlagSecure",
+      "./plugins/withGradleJvmArgs"
     ],
     "experiments": {
       "typedRoutes": true,
