@@ -1,6 +1,6 @@
 # Financial Tracker
 
-A private, on-device personal finance tracker built with Expo / React Native. Log income and expenses, visualize spending trends, track recurring bills, and keep it all local — no account, no server, no data leaving your phone.
+A privacy-first, offline personal finance tracker for Android built with Expo and React Native. Log income and expenses, visualize spending trends, track recurring bills, and keep all data local on your device — no account, no backend, no cloud sync.
 
 ## Features
 
@@ -9,10 +9,11 @@ A private, on-device personal finance tracker built with Expo / React Native. Lo
 - **Voice entry** — speak a transaction ("Spent 250 on lunch") and have the name, amount, and category parsed automatically.
 - **Recurring transactions** — schedule daily/weekly/monthly/yearly bills; the app tracks the next due date and reminds you when one is due, both as an in-app notification and an OS push notification.
 - **Categories & tags** — fully customizable categories (with color and icon) and tags for organizing transactions, seeded with a sensible set of defaults.
-- **CSV import** — bring in existing transaction history in bulk.
+- **CSV backup & import** — export all transactions to phone storage or restore from a CSV backup.
 - **PDF reports** — generate and share a spending report.
 - **App lock** — biometric/PIN lock on launch and after 30 seconds in the background, plus a "hide from recent apps" flag so the screen isn't visible in the OS app switcher.
 - **Light/dark theme**, with your preference remembered across launches.
+- **In-app updates** — automatic EAS OTA updates for JS/UI improvements and GitHub Releases alerts for new Android APKs.
 
 ## Tech stack
 
@@ -22,7 +23,7 @@ A private, on-device personal finance tracker built with Expo / React Native. Lo
 - [NativeWind](https://www.nativewind.dev/) (Tailwind CSS for React Native) for styling
 - [React Hook Form](https://react-hook-form.com/) + [Zod](https://zod.dev/) for form handling and validation
 - [react-native-gifted-charts](https://github.com/Abhinandan-Kushwaha/react-native-gifted-charts) for dashboard charts
-- `expo-local-authentication`, `expo-notifications`, `expo-speech-recognition`, `expo-print`/`expo-sharing` for biometrics, notifications, voice input, and PDF export respectively
+- `expo-local-authentication`, `expo-notifications`, `expo-speech-recognition`, `expo-print`/`expo-sharing`, and `expo-updates` for biometrics, notifications, voice input, PDF export, and OTA updates respectively
 
 ## Getting started
 
@@ -62,10 +63,10 @@ app/            Expo Router screens (file-based routing)
 components/     Reusable UI (forms, pickers, cards, charts helpers)
 db/             Drizzle schema, queries, and startup seed/migration logic
 drizzle/        Generated SQL migrations
-lib/            CSV import, PDF report generation, notifications, voice parsing, theming
+lib/            CSV import, PDF report generation, notifications, voice parsing, theming, app updates
 stores/         Zustand stores (lock state, pay-cycle settings, notifications, etc.)
 hooks/          Shared hooks (biometric lock, voice input, color scheme)
-plugins/        Custom Expo config plugins (ABI filtering, FLAG_SECURE)
+plugins/        Custom Expo config plugins (ABI filtering, FLAG_SECURE, Gradle JVM args)
 ```
 
 See `CLAUDE.md` for a deeper architectural walkthrough (recurring-transaction logic, migration strategy, state management conventions, etc.).
@@ -82,4 +83,4 @@ Migrations run automatically on app startup — there's no separate migrate comm
 
 ## License
 
-Private project — no license specified.
+No license specified — all rights reserved.
